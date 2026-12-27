@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../models/tour.dart';
 import 'community_screen.dart';
 import 'main_screen.dart';
 import 'planner_screen.dart';
 import 'profile_screen.dart';
+import 'tours_screen.dart';
 
-// A 3 fő képernyőt összefogó alsó navigáció (bejelentkezés után).
+// A 4 fő képernyőt összefogó alsó navigáció (bejelentkezés után).
 class MainNavigationScreen extends StatefulWidget {
   const MainNavigationScreen({super.key});
 
@@ -14,45 +16,43 @@ class MainNavigationScreen extends StatefulWidget {
 }
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
+  /// A kiválasztott fül: 0 = tervezés, 1 = túráim, 2 = közösség, 3 = profil.
   int _currentIndex = 0;
 
-  // Túra közben csak a túra képernyő látszik, alsó navigáció nélkül.
-  bool _tourActive = false;
+  /// Az éppen megnyitott túra. Ha nem null, csak a túra képernyő látszik,
+  /// alsó navigáció nélkül.
+  BikeTour? _activeTour;
 
-  // A tervezőből indított túra útvonala (a túra képernyő felső sávjához).
-  String _tourOrigin = 'Budapest';
-  String _tourDestination = 'Balatonfüred';
-
-  // A tervező "TÚRA INDÍTÁSA" gombja hívja meg.
-  void _startTour(String origin, String destination) {
+  // A tervező "TÚRA INDÍTÁSA" gombja és a "Túráim" fül "INDÍTÁS" /
+  // "MEGNYITÁS" gombjai hívják meg a backendről kapott túrával.
+  void _openTour(BikeTour tour) {
     setState(() {
-      _tourOrigin = origin;
-      _tourDestination = destination;
-      _tourActive = true;
+      _activeTour = tour;
     });
   }
 
+  // A túra befejezése (vezető) vagy a túra nézet elhagyása (résztvevő) után
+  // a "Túráim" fülre térünk vissza, ahol a friss státusz látszik.
   void _endTour() {
     setState(() {
-      _tourActive = false;
-      _currentIndex = 0;
+      _activeTour = null;
+      _currentIndex = 1;
     });
   }
 
   @override
   Widget build(BuildContext context) {
     // Túra közben eltűnik az alsó navigációs sáv.
-    if (_tourActive) {
-      return MapConvoyScreen(
-        origin: _tourOrigin,
-        destination: _tourDestination,
-        onEndTour: _endTour,
-      );
+    final BikeTour? activeTour = _activeTour;
+
+    if (activeTour != null) {
+      return MapConvoyScreen(tour: activeTour, onEndTour: _endTour);
     }
 
-    // A 3 fő nézet: tervezés, közösség és profil.
+    // A 4 fő nézet: tervezés, túráim, közösség és profil.
     final List<Widget> screens = <Widget>[
-      TourPlannerScreen(onStartTour: _startTour),
+      TourPlannerScreen(onStartTour: _openTour),
+      ToursScreen(onOpenTour: _openTour),
       const CommunityScreen(),
       const ProfileScreen(),
     ];
@@ -74,6 +74,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           BottomNavigationBarItem(
             icon: Icon(Icons.route_rounded),
             label: 'Tervezés',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.tour_rounded),
+            label: 'Túráim',
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.group_rounded),

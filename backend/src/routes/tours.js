@@ -27,13 +27,15 @@ const TOUR_COLUMNS = `t.id, t.title, t.origin_name, t.origin_lat, t.origin_lng,
 const TOUR_STATUSES = ['draft', 'planned', 'active', 'finished'];
 const MEMBER_RESPONSES = ['accepted', 'declined'];
 
-// A státusz csak előre léphet (a tervezetből indulva az aktív túráig).
-const ALLOWED_TRANSITIONS = {
-  draft: ['planned'],
-  planned: ['active'],
-  active: ['finished'],
-  finished: [],
-};
+// A státusz csak előre léphet (a tervezetből indulva a befejezésig);
+// a lépések átugorhatók, például egy mentett tervezetből (draft) egyből
+// elindítható a túra (active).
+const STATUS_ORDER = ['draft', 'planned', 'active', 'finished'];
+
+/** Igaz, ha a státusz a jelenlegiből előrelépés (vagy változatlan). */
+function canTransition(from, to) {
+  return STATUS_ORDER.indexOf(to) >= STATUS_ORDER.indexOf(from);
+}
 
 /** Érvényes túra-státusz (a válaszban mindig ezek egyike szerepel). */
 function requireTourStatus(value) {
@@ -315,7 +317,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
     ? current.scheduled_at
     : optionalDateTime(body.scheduledAt, 'scheduledAt');
 
-  if (status !== current.status && !ALLOWED_TRANSITIONS[current.status].includes(status)) {
+  if (!canTransition(current.status, status)) {
     throw HttpError.badRequest(
       `A túra állapota nem módosítható erről: "${current.status}" -> "${status}".`,
     );

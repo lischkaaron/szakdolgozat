@@ -535,6 +535,8 @@ paths:
       summary: Túra módosítása (cím, státusz, tervezett indulás; csak vezető)
       description: >
         A státusz csak előre léphet: draft -> planned -> active -> finished.
+        A lépések átugorhatók, például egy mentett tervezet (draft) egyből
+        elindítható (active).
       operationId: updateTour
       security: [{ bearerAuth: [] }]
       parameters:

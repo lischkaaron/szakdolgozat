@@ -52,7 +52,7 @@ képernyő alján a **Szerver: …** gombra koppintva megadható a backend címe
 SharedPreferences-be mentődik és azonnal érvénybe lép.
 
 Az alkalmazás indításkor a bejelentkező/regisztráló képernyőt mutatja; a belépés után
-jelenik meg a korábbi háromfülű felület (Tervezés / Közösség / Profil).
+jelenik meg a négytagú alsó navigáció (Tervezés / Túráim / Közösség / Profil).
 
 ### Közösség: barátok és csoportok
 
@@ -77,7 +77,32 @@ barátokat (`inviteUserIds`) és csoportokat (`inviteGroupIds`) pedig meghívja.
 A meghívottak `invited` állapotba kerülnek, és a
 `PATCH /api/tours/:id/members/me` végponton fogadhatják el vagy utasíthatják el
 a meghívást; a vezető a `PATCH /api/tours/:id` végponttal léptetheti a túra
-státuszát (`draft` → `planned` → `active` → `finished`).
+státuszát (`draft` → `planned` → `active` → `finished`; a lépések átugorhatók,
+például egy mentett tervezetből egyből `active` is lehet).
+
+### Túráim: mentett túrák és meghívások
+
+A **Túráim** fül a `GET /api/tours` végpont adatait mutatja, két szekcióban:
+
+- **Beérkező meghívások:** ahol a bejelentkezett felhasználó `invited` (vagy
+  korábban `declined`) állapotban van. Itt látszik a meghívó neve, az útvonal és
+  a résztvevők száma; az **ELFOGADÁS** / **ELUTASÍTÁS** gombok a
+  `PATCH /api/tours/:id/members/me` végpontot hívják. Elfogadás után a túra
+  átkerül a saját túrák közé; elutasítva a kártya „Elutasítva” jelöléssel marad,
+  és később még elfogadható.
+- **Saját túráim:** a vezetőként vagy elfogadott résztvevőként látott túrák
+  státuszcímkével (Tervezet / Ütemezve / Aktív / Befejezett), szereppel
+  (Vezető / Résztvevő), résztvevő- és meghívás-számmal.
+  - a vezető a mentett (vagy ütemezett) túrát az **INDÍTÁS** gombbal indítja
+    (`PATCH /api/tours/:id` → `active`), az aktívat **MEGNYITÁS**-sal nyitja meg,
+    a **TÖRLÉS** gombbal (megerősítés után) törli a túrát;
+  - a résztvevő az aktív túrát nyithatja meg, illetve a **KILÉPÉS** gombbal
+    lemondhatja a részvételét (`DELETE /api/tours/:id/members/:userId`).
+
+A túra képernyő a megnyitott túra valós adatait mutatja: az útvonalat, a
+résztvevők számát és a vezetőt. A felső X gombbal a vezető befejezi a túrát
+(`PATCH /api/tours/:id` → `finished`), a résztvevő pedig kilép a túra nézetből
+(a túra a vezetőnél tovább fut). A lista lehúzással frissíthető.
 
 ### Kész tesztfelhasználók (fejlesztői adatbázis)
 

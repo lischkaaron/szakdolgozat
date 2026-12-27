@@ -77,13 +77,17 @@ Bobber tag).
 | GET | `/api/tours` | Bearer | Saját túrák (vezetőként vagy meghívottként) |
 | POST | `/api/tours` | Bearer | Új túra, opcionális meghívással (`inviteUserIds`, `inviteGroupIds`) |
 | GET | `/api/tours/:id` | Bearer | Túra részletei (csak résztvevő) |
-| PATCH | `/api/tours/:id` | Bearer | Cím / státusz módosítása (csak vezető) |
+| PATCH | `/api/tours/:id` | Bearer | Cím / státusz módosítása (csak vezető; a státusz csak előre léphet) |
 | DELETE | `/api/tours/:id` | Bearer | Túra törlése (csak vezető) |
 | POST | `/api/tours/:id/members` | Bearer | Résztvevő meghívása barátból vagy csoportból (csak vezető) |
 | PATCH | `/api/tours/:id/members/me` | Bearer | Meghívás elfogadása / elutasítása |
 | DELETE | `/api/tours/:id/members/:userId` | Bearer | Résztvevő eltávolítása / részvétel lemondása |
 
 Hibák egységes formátumban: `{ "error": { "message": "..." } }`.
+
+A túra státusza csak előre léphet (`draft` → `planned` → `active` → `finished`),
+de a lépések átugorhatók: egy mentett tervezet (`draft`) egyetlen kéréssel
+elindítható (`active`). Visszafelé léptetni nem lehet (HTTP 400).
 
 ## Kézi tesztelés (PowerShell)
 

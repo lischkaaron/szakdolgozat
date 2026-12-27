@@ -1,22 +1,28 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../models/tour.dart';
+import '../services/api_client.dart';
+import '../services/tours_service.dart';
 import '../widgets/app_widgets.dart';
 import '../widgets/map_placeholder.dart';
 
 // ---------------------------------------------------------------------------
 // 1. KÉPERNYŐ: TÚRA KÉPERNYŐ – térkép, gyorsgombok és a honnan-hová útvonal.
-//    Túra indítása után az alsó navigációs sáv eltűnik (lásd main.dart).
+//    Túra indítása után az alsó navigációs sáv eltűnik (lásd
+//    main_navigation_screen.dart).
 // ---------------------------------------------------------------------------
 class MapConvoyScreen extends StatefulWidget {
-  // A tervezőben kiválasztott útvonal, amit a felső sáv mutat.
-  final String origin;
-  final String destination;
+  /// A megnyitott túra (a backendről, résztvevőkkel együtt).
+  final BikeTour tour;
+
+  /// A túra befejezése (vezető) vagy a túra nézet elhagyása (résztvevő) után
+  /// hívódik.
   final VoidCallback onEndTour;
 
   const MapConvoyScreen({
     super.key,
-    this.origin = 'Budapest',
-    this.destination = 'Balatonfüred',
+    required this.tour,
     required this.onEndTour,
   });
 
@@ -28,18 +34,44 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
   /// A térkép jobb alsó sarkában lévő gombbal jelennek meg a gyorsgombok.
   bool _quickActionsVisible = false;
 
-  List<MapPin> get _pins => [
-    MapPin(left: 0.12, top: 0.82, label: widget.origin, type: MapPinType.start),
-    const MapPin(left: 0.30, top: 0.62, label: 'KÁ'),
-    const MapPin(left: 0.44, top: 0.66, label: 'NT'),
-    const MapPin(left: 0.58, top: 0.44, label: 'SR'),
-    MapPin(
-      left: 0.70,
-      top: 0.20,
-      label: widget.destination,
-      type: MapPinType.end,
-    ),
-  ];
+  /// Éppen fut-e a "túra befejezése" kérés (közben a gomb letiltva).
+  bool _finishing = false;
+
+  BikeTour get _tour => widget.tour;
+  ToursService get _toursService => context.read<ToursService>();
+
+  /// A térképen megjelenő jelölők: indulás, az elfogadott résztvevők
+  /// (a placeholder útvonal belső pontjain, körbeérve) és az úti cél.
+  List<MapPin> get _pins {
+    final points = MapPlaceholder.routePoints;
+    final members = _tour.acceptedMembers;
+    final pins = <MapPin>[
+      MapPin(
+        left: points.first.dx,
+        top: points.first.dy,
+        label: _tour.originName,
+        type: MapPinType.start,
+      ),
+    ];
+
+    for (var i = 0; i < members.length; i++) {
+      final point = points[1 + (i % (points.length - 2))];
+      pins.add(
+        MapPin(left: point.dx, top: point.dy, label: members[i].initials),
+      );
+    }
+
+    pins.add(
+      MapPin(
+        left: points.last.dx,
+        top: points.last.dy,
+        label: _tour.destinationName,
+        type: MapPinType.end,
+      ),
+    );
+
+    return pins;
+  }
 
   void _showNotification(BuildContext context, String message, Color color) {
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -59,14 +91,14 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       // Nincs AppBar: a felső sáv maga a honnan-hová útvonal,
-      // az alsó sáv pedig a hátralévő távot és az érkezést mutatja.
+      // az alsó sáv pedig a túra állapotát mutatja.
       body: Stack(
         children: [
           Positioned.fill(
             child: MapPlaceholder(
               showRoute: true,
               pins: _pins,
-              caption: 'Élő konvoj – 4 motoros a térképen',
+              caption: 'Élő konvoj – ${_tour.acceptedCount} motoros a térképen',
             ),
           ),
           Positioned(
@@ -77,10 +109,7 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
               bottom: false,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                child: _RouteSummaryCard(
-                  origin: widget.origin,
-                  destination: widget.destination,
-                ),
+                child: _RouteSummaryCard(tour: _tour),
               ),
             ),
           ),
@@ -143,8 +172,12 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
     );
   }
 
-  // Alsó sáv túra közben: csak a hátralévő táv és az érkezési idő.
+  // Alsó sáv túra közben: a túra állapota és a vezető. (A hátralévő táv és
+  // az érkezési idő a valós útvonal-adatokkal együtt kerül majd ide.)
   Widget _buildTourStatusBar(BuildContext context) {
+    final isLeader = _tour.isLeader;
+    final leaderName = _tour.leader?.displayName ?? '–';
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
@@ -175,31 +208,35 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
             ),
           ),
           const SizedBox(width: 14),
-          const Expanded(
+          Expanded(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '69 km van hátra',
+                const Text(
+                  'A túra aktív',
                   style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                 ),
-                SizedBox(height: 2),
+                const SizedBox(height: 2),
                 Text(
-                  'Érkezés: 12:15 • 1 ó 10 perc',
-                  style: TextStyle(fontSize: 12.5, color: Color(0xFF616161)),
+                  'Vezető: $leaderName • ${_tour.acceptedCount} résztvevő',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: Color(0xFF616161),
+                  ),
                 ),
               ],
             ),
           ),
           const SizedBox(width: 12),
-          // Google Maps-szerű X gomb: megerősítés után fejezi be a túrát.
+          // Google Maps-szerű X gomb: megerősítés után zárja le a túrát
+          // (a vezető a backendre is elmenti a befejezést).
           Material(
             color: const Color(0xFFF1F3F4),
             shape: const CircleBorder(),
             child: IconButton(
-              tooltip: 'Túra befejezése',
-              onPressed: () => _confirmEndTour(context),
+              tooltip: isLeader ? 'Túra befejezése' : 'Kilépés a túra nézetből',
+              onPressed: _finishing ? null : () => _confirmEndTour(context),
               icon: const Icon(Icons.close_rounded, color: Color(0xFF212121)),
             ),
           ),
@@ -208,14 +245,20 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
     );
   }
 
-  // Megerősítést kér, mielőtt a túra ténylegesen befejeződik.
+  // Megerősítést kér, mielőtt a túra lezárul (vezető) vagy a nézet bezárul
+  // (résztvevő).
   Future<void> _confirmEndTour(BuildContext context) async {
+    final bool isLeader = _tour.isLeader;
     final bool? shouldEnd = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) {
         return AlertDialog(
-          title: const Text('Túra befejezése'),
-          content: const Text('Biztosan be akarod fejezni a túrát?'),
+          title: Text(isLeader ? 'Túra befejezése' : 'Kilépés a túrából'),
+          content: Text(
+            isLeader
+                ? 'Biztosan be akarod fejezni a túrát?'
+                : 'A túra a vezetőnél tovább fut. Kilépsz a túra nézetből?',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -224,9 +267,9 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
             TextButton(
               style: TextButton.styleFrom(foregroundColor: Colors.red.shade800),
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text(
-                'TÚRA BEFEJEZÉSE',
-                style: TextStyle(fontWeight: FontWeight.bold),
+              child: Text(
+                isLeader ? 'TÚRA BEFEJEZÉSE' : 'KILÉPÉS',
+                style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
           ],
@@ -234,12 +277,45 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
       },
     );
 
-    if (shouldEnd == true && mounted) {
+    if (shouldEnd != true || !mounted) {
+      return;
+    }
+
+    if (isLeader) {
+      await _finishTour();
+    } else {
       _endTour();
     }
   }
 
-  // A megerősítés után ténylegesen lezárja a túrát.
+  // A vezető a túra befejezésekor a backendre is elmenti a `finished`
+  // státuszt, és csak siker esetén zárja be a túra nézetet.
+  Future<void> _finishTour() async {
+    if (_finishing) {
+      return;
+    }
+
+    setState(() => _finishing = true);
+
+    try {
+      await _toursService.updateTour(_tour.id, status: 'finished');
+
+      if (!mounted) {
+        return;
+      }
+
+      _endTour();
+    } on ApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() => _finishing = false);
+      _showNotification(context, error.message, Colors.red.shade800);
+    }
+  }
+
+  // A megerősítés után ténylegesen lezárja a túra nézetet.
   void _endTour() {
     setState(() {
       _quickActionsVisible = false;
@@ -341,10 +417,9 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
 
 // Felső sáv: honnan, hová megyünk (Google Maps-szerű útvonal-sáv).
 class _RouteSummaryCard extends StatelessWidget {
-  final String origin;
-  final String destination;
+  final BikeTour tour;
 
-  const _RouteSummaryCard({required this.origin, required this.destination});
+  const _RouteSummaryCard({required this.tour});
 
   @override
   Widget build(BuildContext context) {
@@ -383,23 +458,28 @@ class _RouteSummaryCard extends StatelessWidget {
               spacing: 6,
               runSpacing: 4,
               children: [
-                _RoutePoint(color: Colors.amber, label: origin),
+                _RoutePoint(color: Colors.amber, label: tour.originName),
                 const Icon(
                   Icons.arrow_forward_rounded,
                   size: 16,
                   color: Color(0xFF616161),
                 ),
-                _RoutePoint(color: const Color(0xFF212121), label: destination),
+                _RoutePoint(
+                  color: const Color(0xFF212121),
+                  label: tour.destinationName,
+                ),
               ],
             ),
             const SizedBox(height: 8),
-            const Wrap(
+            Wrap(
               spacing: 8,
               runSpacing: 6,
               children: [
-                InfoChip('165 km'),
-                InfoChip('2 ó 45 perc'),
-                InfoChip('4 motoros'),
+                if (tour.distanceM != null)
+                  InfoChip(_formatDistance(tour.distanceM!)),
+                if (tour.durationS != null)
+                  InfoChip(_formatDuration(tour.durationS!)),
+                InfoChip('${tour.acceptedCount} motoros'),
               ],
             ),
           ],
@@ -472,4 +552,29 @@ class _QuickButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Távolság olvasható formában (pl. `165 km`, `850 m`).
+String _formatDistance(int meters) {
+  if (meters < 1000) {
+    return '$meters m';
+  }
+
+  final km = meters / 1000;
+  return '${km.toStringAsFixed(km >= 100 ? 0 : 1)} km';
+}
+
+/// Menetidő olvasható formában (pl. `2 ó 45 perc`, `35 perc`).
+String _formatDuration(int seconds) {
+  final totalMinutes = (seconds / 60).round();
+  final hours = totalMinutes ~/ 60;
+  final minutes = totalMinutes % 60;
+
+  if (hours == 0) {
+    return '$minutes perc';
+  }
+  if (minutes == 0) {
+    return '$hours ó';
+  }
+  return '$hours ó $minutes perc';
 }

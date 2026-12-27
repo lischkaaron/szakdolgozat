@@ -18,8 +18,8 @@ import '../widgets/map_placeholder.dart';
 //    2. lépés: AI ajánlások, résztvevők meghívása, túra mentése és indítása
 // ---------------------------------------------------------------------------
 class TourPlannerScreen extends StatefulWidget {
-  /// A túra indítása: az indulási helyet és az úti célt adja tovább a fő nézetnek.
-  final void Function(String origin, String destination) onStartTour;
+  /// A túra elindítása: a backendről kapott aktív túrát adja át a fő nézetnek.
+  final ValueChanged<BikeTour> onStartTour;
 
   const TourPlannerScreen({super.key, required this.onStartTour});
 
@@ -351,7 +351,7 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
                         final tour = await _persistTour('active');
 
                         if (tour != null && mounted) {
-                          widget.onStartTour(_originLabel, _destinationLabel);
+                          widget.onStartTour(tour);
                         }
                       },
                 icon: const Icon(Icons.play_arrow_rounded),
@@ -687,7 +687,10 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
                   Expanded(
                     child: Text(
                       _inviteError!,
-                      style: TextStyle(fontSize: 12, color: Colors.red.shade700),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.red.shade700,
+                      ),
                     ),
                   ),
                   TextButton(

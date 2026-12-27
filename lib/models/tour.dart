@@ -112,8 +112,19 @@ class BikeTour {
   final DateTime? updatedAt;
 
   bool get isLeader => myRole == 'leader';
+  bool get isDraft => status == 'draft';
   bool get isActive => status == 'active';
   bool get isFinished => status == 'finished';
+
+  /// A túra vezetője (ha a résztvevők listája tartalmazza).
+  TourMember? get leader {
+    for (final member in members) {
+      if (member.isLeader) {
+        return member;
+      }
+    }
+    return null;
+  }
 
   /// Az aktuális felhasználó részvétele (`accepted`, ha nincs adat).
   String get myParticipation => myStatus ?? 'accepted';
@@ -124,6 +135,9 @@ class BikeTour {
   /// Az elfogadott résztvevők (a vezetővel együtt).
   List<TourMember> get acceptedMembers =>
       members.where((member) => member.isAccepted).toList();
+
+  /// Az elfogadott résztvevők száma (a vezetővel együtt).
+  int get acceptedCount => acceptedMembers.length;
 
   TourMember? get selfMember {
     for (final member in members) {

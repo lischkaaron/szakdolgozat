@@ -1,5 +1,6 @@
 // Élő backend elleni füstteszt: a Flutter kliens API rétegét hívja meg.
-// Lefedi a regisztrációt, a profilkezelést, a barátkéréseket és a csoportokat.
+// Lefedi a regisztrációt, a profilkezelést, a barátkéréseket, a csoportokat
+// és a túrákat (létrehozás, státuszléptetés, meghívás, törlés).
 // Futtatás: dart run tool/api_smoke_test.dart
 // ignore_for_file: avoid_print
 
@@ -30,7 +31,9 @@ Future<void> main() async {
   api.setToken(session.token);
 
   final me = await api.fetchMe();
-  print('me OK -> ${me.displayName} / ${me.motorcycle} / initials=${me.initials}');
+  print(
+    'me OK -> ${me.displayName} / ${me.motorcycle} / initials=${me.initials}',
+  );
 
   final updated = await api.updateProfile(
     displayName: 'Smoke Teszt Elek',
@@ -71,7 +74,10 @@ Future<void> main() async {
     'tulajdonos=${group.isOwner})',
   );
 
-  final withMember = await groupsService.addMember(group.id, userId: partner.id);
+  final withMember = await groupsService.addMember(
+    group.id,
+    userId: partner.id,
+  );
   print('group add member OK -> ${withMember.memberCount} tag');
 
   // --- Túrák ---------------------------------------------------------------
@@ -101,6 +107,20 @@ Future<void> main() async {
     print('túra státusz hibakezelés OK -> HTTP ${error.statusCode}');
   }
 
+  // Egy mentett tervezet (draft) egyből elindítható: a lépés átugorható.
+  final draftTour = await toursService.createTour(
+    title: 'Smoke tervezet $suffix',
+    originName: 'Szeged',
+    destinationName: 'Tokaj',
+    status: 'draft',
+  );
+  final startedDraft = await toursService.updateTour(
+    draftTour.id,
+    status: 'active',
+  );
+  print('draft -> active OK -> ${startedDraft.status}');
+  await toursService.deleteTour(draftTour.id);
+
   final renamed = await groupsService.updateGroup(
     group.id,
     name: '${group.name} Átnevezve',
@@ -123,7 +143,10 @@ Future<void> main() async {
     'vezető=${partnerTour.members.first.displayName}',
   );
 
-  final acceptedTour = await toursService.respondToInvite(tour.id, accept: true);
+  final acceptedTour = await toursService.respondToInvite(
+    tour.id,
+    accept: true,
+  );
   print('invite accept OK -> myStatus=${acceptedTour.myStatus}');
 
   await groupsService.removeMember(group.id, partner.id);
@@ -165,4 +188,3 @@ Future<void> main() async {
   client.close();
   print('SMOKE TEST PASSED');
 }
-
