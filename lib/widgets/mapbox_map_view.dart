@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -11,6 +13,8 @@ class TourMapMarker {
     required this.point,
     required this.label,
     this.type = MapPinType.member,
+    this.heading,
+    this.isSelf = false,
   });
 
   /// A jelölő koordinátája.
@@ -21,6 +25,12 @@ class TourMapMarker {
 
   /// `start` / `end`: címke-pill; `member`: monogramos kör.
   final MapPinType type;
+
+  /// Haladási irány fokban (0 = észak) – a saját jelölő nyilának forgatása.
+  final double? heading;
+
+  /// Igaz a saját (élő GPS) pozícióra: nyílként jelenik meg a térképen.
+  final bool isSelf;
 }
 
 /// Valódi Mapbox térkép (`flutter_map` + Mapbox stílus-csempék) útvonallal és
@@ -40,6 +50,9 @@ class MapboxMapView extends StatefulWidget {
     this.borderRadius = BorderRadius.zero,
     this.fitPadding = const EdgeInsets.all(48),
     this.showAttribution = true,
+    this.attributionBottom = 6,
+    this.followTarget,
+    this.followZoom = 15,
   });
 
   /// A térképen megjelenő jelölők.
@@ -66,6 +79,15 @@ class MapboxMapView extends StatefulWidget {
   /// Megjelenjen-e a „© Mapbox © OpenStreetMap” hivatkozás.
   final bool showAttribution;
 
+  /// A hivatkozás távolsága a térkép aljától (pl. ha alsó sáv takarja).
+  final double attributionBottom;
+
+  /// Ha meg van adva, a kamera erre a pontra követ (élő navigáció).
+  final LatLng? followTarget;
+
+  /// A követés nagyítása.
+  final double followZoom;
+
   @override
   State<MapboxMapView> createState() => _MapboxMapViewState();
 }
@@ -78,9 +100,31 @@ class _MapboxMapViewState extends State<MapboxMapView> {
   void didUpdateWidget(covariant MapboxMapView oldWidget) {
     super.didUpdateWidget(oldWidget);
 
+    // Élő követésnél (navigáció) a kamera a saját pozíciót követi.
+    if (widget.followTarget != null) {
+      if (widget.followTarget != oldWidget.followTarget ||
+          widget.followZoom != oldWidget.followZoom) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _follow());
+      }
+      return;
+    }
+
     if (_contentChanged(oldWidget)) {
       // A kamera mozgatása csak a képkocka után biztonságos.
       WidgetsBinding.instance.addPostFrameCallback((_) => _fitToContent());
+    }
+  }
+
+  /// A kamera a saját (élő GPS) pozícióra mozdul, mint egy navigációban.
+  void _follow() {
+    if (!_mapReady || !mounted) {
+      return;
+    }
+
+    final LatLng? target = widget.followTarget;
+
+    if (target != null) {
+      _controller.move(target, widget.followZoom);
     }
   }
 
@@ -114,7 +158,7 @@ class _MapboxMapViewState extends State<MapboxMapView> {
   }
 
   void _fitToContent() {
-    if (!_mapReady || !mounted) {
+    if (!_mapReady || !mounted || widget.followTarget != null) {
       return;
     }
 
@@ -168,7 +212,12 @@ class _MapboxMapViewState extends State<MapboxMapView> {
               ),
               onMapReady: () {
                 _mapReady = true;
-                _fitToContent();
+
+                if (widget.followTarget != null) {
+                  _follow();
+                } else {
+                  _fitToContent();
+                }
               },
             ),
             children: [
@@ -204,13 +253,26 @@ class _MapboxMapViewState extends State<MapboxMapView> {
               child: _MapCaption(caption: widget.caption!),
             ),
           if (widget.showAttribution)
-            const Positioned(right: 8, bottom: 6, child: _AttributionBadge()),
+            Positioned(
+              right: 8,
+              bottom: widget.attributionBottom,
+              child: const _AttributionBadge(),
+            ),
         ],
       ),
     );
   }
 
   Marker _toMarker(TourMapMarker marker) {
+    if (marker.isSelf) {
+      return Marker(
+        point: marker.point,
+        width: 52,
+        height: 52,
+        child: _SelfMarker(heading: marker.heading ?? 0),
+      );
+    }
+
     if (marker.type == MapPinType.member) {
       return Marker(
         point: marker.point,
@@ -332,6 +394,45 @@ class _LabelMarker extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A saját (élő GPS) pozíció jelölője: körben nyíl, a haladási irányba forgatva
+/// (Google Maps stílusú „helyzetjelző”).
+class _SelfMarker extends StatelessWidget {
+  const _SelfMarker({required this.heading});
+
+  /// Haladási irány fokban (0 = észak).
+  final double heading;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Transform.rotate(
+        angle: heading * math.pi / 180,
+        child: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.amber, width: 2),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.22),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: const Icon(
+            Icons.navigation_rounded,
+            size: 26,
+            color: Colors.amber,
+          ),
         ),
       ),
     );

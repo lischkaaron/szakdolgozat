@@ -144,17 +144,38 @@ Directions API** (vezetési profil) eredménye.
   útvonal jelenik meg a térképen, távolsággal és menetidővel; ezek a túra
   mentésekor a backendre is bekerülnek (`originLat`, `originLng`,
   `destinationLat`, `destinationLng`, `distanceM`, `durationS`).
-- **Túra képernyő:** a megnyitott túra a valódi térképen, a mentett koordináták
-  alapján rajzolt útvonallal; a résztvevők monogramjai a kiindulópont körül
-  jelennek meg (az élő helyzet a következő fejlesztési szakaszban kerül ide).
-  A korábbi, koordináta nélkül mentett túrák továbbra is a placeholder térképen
-  látszanak.
+- **Túra képernyő:** lásd a következő szakaszt (navigációs nézet).
 - A térkép jobb alsó sarkában a Mapbox által előírt **© Mapbox © OpenStreetMap**
-  hivatkozás szerepel.
+  hivatkozás szerepel (a túra képernyőn az alsó blokk fölött).
 
 **Engedélyek:** Android `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`
 (`android/app/src/main/AndroidManifest.xml`), iOS
 `NSLocationWhenInUseUsageDescription` (`ios/Runner/Info.plist`).
+
+### Aktív túra képernyő: Google Maps stílusú navigáció
+
+A túra megnyitásakor (illetve indításakor) a túra képernyő navigációs nézetben
+jelenik meg:
+
+- **Valódi térkép, valódi útvonallal:** a túra mentett koordinátáiból a Mapbox
+  Directions (vezetési profil, `steps=true`) adja a vonalat és a manővereket.
+  A korábbi, koordináta nélkül mentett túrák továbbra is a placeholder térképen
+  látszanak.
+- **Élő helyzet (GPS):** a `geolocator` pozíció-streamje (`distanceFilter: 3 m`)
+  valós időben frissíti a saját pozíciót: a térképen **forgó nyíl** jelzi a
+  haladási irányt, a kamera pedig a pozíciót követi (nagyítás: 15), mint egy
+  navigációban. A résztvevők monogramjai a kiindulópont körül maradnak (az ő
+  helyzetük megosztása a következő fejlesztési szakasz).
+- **Felső sáv – következő manőver:** a pozíciót az útvonalra vetítve
+  (`lib/utils/route_progress.dart`) számoljuk, melyik a következő manőver, és
+  mennyi van még hozzá: pl. `35 m`, `Fordulj jobbra`, `Lenkey utca` ikonnal
+  (balra/jobbra/egyenes/visszafordulás/érkezés). Amíg nincs útvonal vagy GPS,
+  a sáv a honnan–hová összegzést mutatja.
+- **Alsó blokk (egyben):** felül a **mindig látható gyorsgombok** (LASSÍTÁS,
+  GYORSÍTÁS, PIHENŐ, SOS) – nem kell kinyitni őket; alatta az **ÉRKEZÉS**
+  (várható érkezési idő, pl. `15:53`), a hátralévő táv és menetidő, valamint a
+  vezető és a résztvevők száma. A jobb szélen az **X** gombbal a vezető befejezi
+  a túrát (`finished`), a résztvevő pedig kilép a nézetből.
 
 ### Kész tesztfelhasználók (fejlesztői adatbázis)
 

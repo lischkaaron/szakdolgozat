@@ -89,7 +89,7 @@ class MapboxService {
         'geometries': 'geojson',
         'overview': 'full',
         'language': _language,
-        'steps': 'false',
+        'steps': 'true',
       },
     );
 
@@ -181,6 +181,106 @@ class MapboxService {
       points: points,
       distanceM: (json['distance'] as num?)?.round() ?? 0,
       durationS: (json['duration'] as num?)?.round() ?? 0,
+      steps: _stepsFromJson(json),
     );
+  }
+
+  /// A Directions API `legs[].steps[]` listájából manőver-lépések.
+  ///
+  /// Minden lépésnél nyilvántartjuk az útvonal elejétől mért távolságot
+  /// (`startDistanceM`), így a jelenlegi pozícióból meg tudjuk mondani, melyik
+  /// a következő manőver.
+  List<RouteStep> _stepsFromJson(Map<String, dynamic> routeJson) {
+    final List<RouteStep> steps = <RouteStep>[];
+    final dynamic legs = routeJson['legs'];
+
+    if (legs is! List) {
+      return steps;
+    }
+
+    double cumulative = 0;
+
+    for (final dynamic leg in legs) {
+      if (leg is! Map<String, dynamic>) {
+        continue;
+      }
+
+      final dynamic legSteps = leg['steps'];
+
+      if (legSteps is! List) {
+        continue;
+      }
+
+      for (final dynamic rawStep in legSteps) {
+        if (rawStep is! Map<String, dynamic>) {
+          continue;
+        }
+
+        final dynamic maneuver = rawStep['maneuver'];
+        final dynamic location = maneuver is Map<String, dynamic>
+            ? maneuver['location']
+            : null;
+
+        if (location is! List || location.length < 2) {
+          continue;
+        }
+
+        final double distance = (rawStep['distance'] as num?)?.toDouble() ?? 0;
+        final double duration = (rawStep['duration'] as num?)?.toDouble() ?? 0;
+
+        steps.add(
+          RouteStep(
+            direction: _maneuverDirection(
+              type: maneuver is Map<String, dynamic>
+                  ? maneuver['type'] as String?
+                  : null,
+              modifier: maneuver is Map<String, dynamic>
+                  ? maneuver['modifier'] as String?
+                  : null,
+            ),
+            name: (rawStep['name'] as String?)?.trim() ?? '',
+            maneuver: LatLng(
+              (location[1] as num).toDouble(),
+              (location[0] as num).toDouble(),
+            ),
+            distanceM: distance.round(),
+            durationS: duration.round(),
+            startDistanceM: cumulative,
+          ),
+        );
+
+        cumulative += distance;
+      }
+    }
+
+    return steps;
+  }
+
+  ManeuverDirection _maneuverDirection({String? type, String? modifier}) {
+    if (type == 'arrive') {
+      return ManeuverDirection.arrive;
+    }
+    if (type == 'depart') {
+      return ManeuverDirection.depart;
+    }
+
+    switch (modifier) {
+      case 'left':
+      case 'sharp left':
+        return ManeuverDirection.left;
+      case 'right':
+      case 'sharp right':
+        return ManeuverDirection.right;
+      case 'slight left':
+        return ManeuverDirection.slightLeft;
+      case 'slight right':
+        return ManeuverDirection.slightRight;
+      case 'straight':
+        return ManeuverDirection.straight;
+      case 'uturn':
+        return ManeuverDirection.uturn;
+      default:
+        return ManeuverDirection.other;
+    }
   }
 }

@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
@@ -11,6 +13,7 @@ import '../services/api_client.dart';
 import '../services/mapbox_service.dart';
 import '../services/tours_service.dart';
 import '../utils/format.dart';
+import '../utils/route_progress.dart';
 import '../widgets/app_widgets.dart';
 import '../widgets/map_placeholder.dart';
 import '../widgets/mapbox_map_view.dart';
@@ -39,15 +42,20 @@ class MapConvoyScreen extends StatefulWidget {
 }
 
 class _MapConvoyScreenState extends State<MapConvoyScreen> {
-  /// A térkép jobb alsó sarkában lévő gombbal jelennek meg a gyorsgombok.
-  bool _quickActionsVisible = false;
-
   /// Éppen fut-e a "túra befejezése" kérés (közben a gomb letiltva).
   bool _finishing = false;
 
   /// Mapbox útvonal-lekérdezés a túra koordinátái alapján.
   final MapboxService _mapbox = MapboxService();
   MapRoute? _route;
+
+  /// Élő helyzet: a GPS-stream utolsó pozíciója és haladási iránya.
+  StreamSubscription<Position>? _positionSub;
+  LatLng? _myPosition;
+  double _myHeading = 0;
+
+  /// A navigációs állapot: hátralévő táv/idő és a következő manőver.
+  NavigationProgress? _progress;
 
   BikeTour get _tour => widget.tour;
   ToursService get _toursService => context.read<ToursService>();
@@ -56,15 +64,17 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
   void initState() {
     super.initState();
     _loadRoute();
+    _startPositionTracking();
   }
 
   @override
   void dispose() {
+    _positionSub?.cancel();
     _mapbox.close();
     super.dispose();
   }
 
-  /// A túra útvonalának lekérése a Mapbox Directions API-ból.
+  /// A túra útvonalának lekérése a Mapbox Directions API-ból (manőverekkel).
   ///
   /// Csak akkor indul kérés, ha a túrához mentettük a két végpont koordinátáját
   /// és be van állítva a Mapbox token; különben a tartalék térkép jelenik meg.
@@ -83,11 +93,80 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
         return;
       }
 
-      setState(() => _route = route);
+      setState(() {
+        _route = route;
+        _progress = _computeProgress(_myPosition);
+      });
     } on ApiException {
       // Az útvonal hiánya nem akadálya a túra lebonyolításának: a jelölők
       // ilyenkor is látszanak, csak a vonal marad el.
     }
+  }
+
+  /// Az élő helyzet követése (GPS): a saját pozíció, a nyíl iránya és a
+  /// navigációs sáv frissül valós időben.
+  ///
+  /// Csak beállított Mapbox tokennel indul, így a tesztek nem érnek el
+  /// platform-csatornát.
+  Future<void> _startPositionTracking() async {
+    if (!MapConfig.isConfigured || !_tour.hasCoordinates) {
+      return;
+    }
+
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        return;
+      }
+
+      LocationPermission permission = await Geolocator.checkPermission();
+
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        return;
+      }
+
+      _positionSub = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 3,
+        ),
+      ).listen(_onPosition);
+    } on Exception {
+      // Ha a helymeghatározás nem érhető el, a térkép statikus marad.
+    }
+  }
+
+  void _onPosition(Position position) {
+    if (!mounted) {
+      return;
+    }
+
+    final LatLng point = LatLng(position.latitude, position.longitude);
+
+    setState(() {
+      _myPosition = point;
+      // A heading -1 lehet, ha a platform nem tudja (pl. álló helyzet).
+      if (position.heading >= 0) {
+        _myHeading = position.heading;
+      }
+      _progress = _computeProgress(point);
+    });
+  }
+
+  /// A navigációs állapot a pozíció és a betöltött útvonal alapján.
+  NavigationProgress? _computeProgress(LatLng? position) {
+    final MapRoute? route = _route;
+
+    if (route == null || route.points.isEmpty || position == null) {
+      return null;
+    }
+
+    final projected = projectOnRoute(route.points, position);
+    return navigationProgress(route, projected.alongM);
   }
 
   /// A valódi térkép jelölői: indulás, a résztvevők monogramjai (a
@@ -127,6 +206,18 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
       );
     }
 
+    // A saját (élő GPS) pozíció nyílként, a legfelső rétegben.
+    if (_myPosition != null) {
+      markers.add(
+        TourMapMarker(
+          point: _myPosition!,
+          label: 'Saját helyzet',
+          heading: _myHeading,
+          isSelf: true,
+        ),
+      );
+    }
+
     return markers;
   }
 
@@ -160,10 +251,12 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
     return MapboxMapView(
       markers: _mapMarkers(),
       route: _route?.points ?? const <LatLng>[],
-      caption: 'Élő konvoj – ${_tour.acceptedCount} motoros a térképen',
-      // A felső útvonal-kártya (alja ~164 px) fölött maradjon hely a céljelölő
-      // címkéjének (44 px), alul pedig az állapotsávnak és a gyorsgombnak.
-      fitPadding: const EdgeInsets.fromLTRB(40, 230, 40, 210),
+      // Élő helyzetnél a kamera a saját pozíciót követi, GPS-nagyítással.
+      followTarget: _myPosition,
+      followZoom: 15,
+      // A felső sáv és az alsó blokk alól szabadon maradjon a térkép.
+      fitPadding: const EdgeInsets.fromLTRB(40, 230, 40, 240),
+      attributionBottom: 200,
     );
   }
 
@@ -217,8 +310,8 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      // Nincs AppBar: a felső sáv maga a honnan-hová útvonal,
-      // az alsó sáv pedig a túra állapotát mutatja.
+      // Nincs AppBar: felül a navigációs sáv (következő manőver), alul egy
+      // Google Maps-szerű blokk (gyorsgombok + érkezési idő).
       body: Stack(
         children: [
           Positioned.fill(child: _buildMap()),
@@ -230,139 +323,185 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
               bottom: false,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                child: _RouteSummaryCard(tour: _tour),
+                child: _buildTopBanner(),
               ),
             ),
           ),
           Align(
             alignment: Alignment.bottomCenter,
-            child: SafeArea(
-              top: false,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _buildQuickActionsButton(),
-                  AnimatedSize(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    alignment: Alignment.bottomCenter,
-                    child: _quickActionsVisible
-                        ? _buildQuickPanel(context)
-                        : const SizedBox(width: double.infinity),
-                  ),
-                  _buildTourStatusBar(context),
-                ],
-              ),
-            ),
+            child: SafeArea(top: false, child: _buildBottomPanel(context)),
           ),
         ],
       ),
     );
   }
 
-  // A térkép jobb alsó sarkában lebegő gomb: ezzel nyílnak ki a gyorsgombok.
-  // Nagyobb átmérő (68 px), hogy motoron, kesztyűben is könnyen elérhető legyen.
-  Widget _buildQuickActionsButton() {
-    return Padding(
-      padding: const EdgeInsets.only(right: 16, bottom: 12),
-      child: Align(
-        alignment: Alignment.centerRight,
-        child: Material(
-          color: Colors.amber,
-          elevation: 4,
-          shape: const CircleBorder(),
-          child: IconButton(
-            tooltip: _quickActionsVisible
-                ? 'Gyorsgombok elrejtése'
-                : 'Gyorsgombok megnyitása',
-            iconSize: 32,
-            padding: const EdgeInsets.all(18),
-            constraints: const BoxConstraints.tightFor(width: 68, height: 68),
-            color: Colors.black,
-            onPressed: () {
-              setState(() {
-                _quickActionsVisible = !_quickActionsVisible;
-              });
-            },
-            icon: Icon(
-              _quickActionsVisible ? Icons.close_rounded : Icons.bolt_rounded,
-            ),
-          ),
-        ),
-      ),
-    );
+  // Felső sáv: navigáció közben a következő manőver, egyébként az útvonal.
+  Widget _buildTopBanner() {
+    final NavigationProgress? progress = _progress;
+    final RouteStep? nextStep = progress?.nextStep;
+
+    if (progress != null && nextStep != null) {
+      return _ManeuverBanner(
+        step: nextStep,
+        distanceM: progress.distanceToManeuverM,
+      );
+    }
+
+    return _RouteSummaryCard(tour: _tour);
   }
 
-  // Alsó sáv túra közben: a túra állapota és a vezető. (A hátralévő táv és
-  // az érkezési idő a valós útvonal-adatokkal együtt kerül majd ide.)
-  Widget _buildTourStatusBar(BuildContext context) {
-    final isLeader = _tour.isLeader;
-    final leaderName = _tour.leader?.displayName ?? '–';
-
+  // Alsó blokk (Google Maps stílus): felül a mindig látható gyorsgombok,
+  // alattuk az érkezési idő és a túra adatai – egyetlen blokkban.
+  Widget _buildBottomPanel(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.08),
-            blurRadius: 14,
+            color: Colors.black.withValues(alpha: 0.10),
+            blurRadius: 16,
             offset: const Offset(0, -3),
           ),
         ],
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: Colors.amber.withValues(alpha: 0.25),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.navigation_rounded,
-              size: 22,
-              color: Colors.black87,
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'A túra aktív',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          Row(
+            children: [
+              Expanded(
+                child: _QuickButton(
+                  label: 'LASSÍTÁS',
+                  icon: Icons.arrow_downward_rounded,
+                  color: Colors.orange.shade800,
+                  onPressed: () => _showNotification(
+                    context,
+                    'Jelzés elküldve: Lassítás kérése!',
+                    Colors.orange.shade800,
+                  ),
                 ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _QuickButton(
+                  label: 'GYORSÍTÁS',
+                  icon: Icons.arrow_upward_rounded,
+                  color: Colors.blue.shade700,
+                  onPressed: () => _showNotification(
+                    context,
+                    'Jelzés elküldve: Tempó növelése!',
+                    Colors.blue.shade700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _QuickButton(
+                  label: 'PIHENŐ',
+                  icon: Icons.local_gas_station_rounded,
+                  color: Colors.teal.shade700,
+                  onPressed: () => _showNotification(
+                    context,
+                    'Jelzés elküldve: Megállás / Tankolás!',
+                    Colors.teal.shade700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _QuickButton(
+                  label: 'SOS',
+                  icon: Icons.warning_amber_rounded,
+                  color: Colors.red.shade800,
+                  onPressed: () => _showNotification(
+                    context,
+                    'VÉSZJELZÉS ELKÜLDVE A CSAPATNAK!',
+                    Colors.red.shade900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _buildInfoRow(context),
+        ],
+      ),
+    );
+  }
+
+  // Az alsó blokk infósora: érkezési idő, hátralévő táv/idő, vezető és az X.
+  Widget _buildInfoRow(BuildContext context) {
+    final bool isLeader = _tour.isLeader;
+    final String leaderName = _tour.leader?.displayName ?? '–';
+
+    final NavigationProgress? progress = _progress;
+    final int? remainingDistanceM =
+        progress?.remainingDistanceM ?? _tour.distanceM;
+    final int? remainingDurationS =
+        progress?.remainingDurationS ?? _tour.durationS;
+
+    final String etaLabel = remainingDurationS == null
+        ? '–'
+        : _formatEta(DateTime.now().add(Duration(seconds: remainingDurationS)));
+
+    final String remainingDetails = [
+      if (remainingDistanceM != null) formatDistance(remainingDistanceM),
+      if (remainingDurationS != null) formatDuration(remainingDurationS),
+    ].join(' • ');
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('ÉRKEZÉS', style: sectionLabelStyle),
+              const SizedBox(height: 2),
+              Text(
+                etaLabel,
+                style: const TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                  height: 1.15,
+                ),
+              ),
+              if (remainingDetails.isNotEmpty) ...[
                 const SizedBox(height: 2),
                 Text(
-                  'Vezető: $leaderName • ${_tour.acceptedCount} résztvevő',
+                  remainingDetails,
                   style: const TextStyle(
-                    fontSize: 12.5,
-                    color: Color(0xFF616161),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ],
-            ),
+              const SizedBox(height: 2),
+              Text(
+                'Vezető: $leaderName • ${_tour.acceptedCount} résztvevő',
+                style: const TextStyle(fontSize: 12, color: Color(0xFF616161)),
+              ),
+            ],
           ),
-          const SizedBox(width: 12),
-          // Google Maps-szerű X gomb: megerősítés után zárja le a túrát
-          // (a vezető a backendre is elmenti a befejezést).
-          Material(
-            color: const Color(0xFFF1F3F4),
-            shape: const CircleBorder(),
-            child: IconButton(
-              tooltip: isLeader ? 'Túra befejezése' : 'Kilépés a túra nézetből',
-              onPressed: _finishing ? null : () => _confirmEndTour(context),
-              icon: const Icon(Icons.close_rounded, color: Color(0xFF212121)),
-            ),
+        ),
+        const SizedBox(width: 10),
+        // Google Maps-szerű X gomb: megerősítés után zárja le a túrát
+        // (a vezető a backendre is elmenti a befejezést).
+        Material(
+          color: const Color(0xFFF1F3F4),
+          shape: const CircleBorder(),
+          child: IconButton(
+            tooltip: isLeader ? 'Túra befejezése' : 'Kilépés a túra nézetből',
+            onPressed: _finishing ? null : () => _confirmEndTour(context),
+            icon: const Icon(Icons.close_rounded, color: Color(0xFF212121)),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -439,101 +578,7 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
 
   // A megerősítés után ténylegesen lezárja a túra nézetet.
   void _endTour() {
-    setState(() {
-      _quickActionsVisible = false;
-    });
     widget.onEndTour();
-  }
-
-  // Gyorsgombok: csak a térkép jobb alsó gombjának megnyomása után jelennek meg.
-  Widget _buildQuickPanel(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.10),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text(
-            'GYORSJELZÉSEK A CSAPATNAK',
-            textAlign: TextAlign.center,
-            style: sectionLabelStyle,
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _QuickButton(
-                  label: 'LASSÍTÁS',
-                  icon: Icons.arrow_downward_rounded,
-                  color: Colors.orange.shade800,
-                  onPressed: () => _showNotification(
-                    context,
-                    'Jelzés elküldve: Lassítás kérése!',
-                    Colors.orange.shade800,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _QuickButton(
-                  label: 'GYORSÍTÁS',
-                  icon: Icons.arrow_upward_rounded,
-                  color: Colors.blue.shade700,
-                  onPressed: () => _showNotification(
-                    context,
-                    'Jelzés elküldve: Tempó növelése!',
-                    Colors.blue.shade700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _QuickButton(
-                  label: 'PIHENŐ',
-                  icon: Icons.local_gas_station_rounded,
-                  color: Colors.teal.shade700,
-                  onPressed: () => _showNotification(
-                    context,
-                    'Jelzés elküldve: Megállás / Tankolás!',
-                    Colors.teal.shade700,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _QuickButton(
-                  label: 'SOS / BAJ VAN',
-                  icon: Icons.warning_amber_rounded,
-                  color: Colors.red.shade800,
-                  onPressed: () => _showNotification(
-                    context,
-                    'VÉSZJELZÉS ELKÜLDVE A CSAPATNAK!',
-                    Colors.red.shade900,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
   }
 }
 
@@ -656,22 +701,123 @@ class _QuickButton extends StatelessWidget {
       style: ElevatedButton.styleFrom(
         backgroundColor: color,
         foregroundColor: Colors.white,
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        elevation: 4,
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        elevation: 2,
       ),
       onPressed: onPressed,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 26),
-          const SizedBox(height: 6),
+          Icon(icon, size: 22),
+          const SizedBox(height: 4),
           Text(
             label,
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
           ),
         ],
       ),
     );
   }
+}
+
+// Felső sáv navigáció közben: a következő manőver (Google Maps stílus).
+class _ManeuverBanner extends StatelessWidget {
+  final RouteStep step;
+  final int distanceM;
+
+  const _ManeuverBanner({required this.step, required this.distanceM});
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: Colors.white,
+      elevation: 3,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
+        child: Row(
+          children: [
+            Container(
+              width: 58,
+              height: 58,
+              decoration: BoxDecoration(
+                color: Colors.amber,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(
+                _iconFor(step.direction),
+                size: 36,
+                color: Colors.black,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    formatDistance(distanceM),
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                      height: 1.1,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    step.instruction,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (step.name.isNotEmpty)
+                    Text(
+                      step.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: Color(0xFF616161),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static IconData _iconFor(ManeuverDirection direction) {
+    switch (direction) {
+      case ManeuverDirection.left:
+      case ManeuverDirection.slightLeft:
+        return Icons.turn_left_rounded;
+      case ManeuverDirection.right:
+      case ManeuverDirection.slightRight:
+        return Icons.turn_right_rounded;
+      case ManeuverDirection.uturn:
+        return Icons.u_turn_left_rounded;
+      case ManeuverDirection.arrive:
+        return Icons.flag_rounded;
+      case ManeuverDirection.straight:
+      case ManeuverDirection.depart:
+      case ManeuverDirection.other:
+        return Icons.straight_rounded;
+    }
+  }
+}
+
+/// Érkezési idő óra:perc formában (pl. `14:32`).
+String _formatEta(DateTime time) {
+  final String hour = time.hour.toString().padLeft(2, '0');
+  final String minute = time.minute.toString().padLeft(2, '0');
+  return '$hour:$minute';
 }

@@ -354,7 +354,7 @@ void main() {
 
     // Túra közben eltűnik az alsó navigáció, a felső sáv az útvonalat mutatja.
     expect(find.text('Tervezés'), findsNothing);
-    expect(find.text('A túra aktív'), findsOneWidget);
+    expect(find.text('ÉRKEZÉS'), findsOneWidget);
     expect(find.text('Vezető: Smoke Anna • 1 résztvevő'), findsOneWidget);
     expect(find.text('Jelenlegi hely'), findsWidgets);
     expect(find.text('Eger'), findsWidgets);
@@ -366,7 +366,7 @@ void main() {
 
     await tester.tap(find.text('MÉGSE'));
     await tester.pumpAndSettle();
-    expect(find.text('A túra aktív'), findsOneWidget);
+    expect(find.text('ÉRKEZÉS'), findsOneWidget);
 
     // Megerősítés után a backendre is elmentődik a befejezés, és a "Túráim"
     // fülre térünk vissza, ahol a túra már befejezettként látszik.
@@ -377,7 +377,7 @@ void main() {
 
     expect(backend.lastTourPatchId, 't1');
     expect(backend.lastTourPatchBody?['status'], 'finished');
-    expect(find.text('A túra aktív'), findsNothing);
+    expect(find.text('ÉRKEZÉS'), findsNothing);
     expect(find.text('Tervezés'), findsOneWidget);
     expect(find.text('Saját túráim (1)'), findsOneWidget);
     expect(find.text('Befejezett'), findsOneWidget);
@@ -630,7 +630,7 @@ void main() {
 
     expect(backend.lastTourPatchId, 'd1');
     expect(backend.lastTourPatchBody?['status'], 'active');
-    expect(find.text('A túra aktív'), findsOneWidget);
+    expect(find.text('ÉRKEZÉS'), findsOneWidget);
     expect(find.text('Vezető: Smoke Anna • 1 résztvevő'), findsOneWidget);
 
     // A vezető befejezi a túrát, és visszatérünk a listához.
@@ -684,7 +684,7 @@ void main() {
     await tester.tap(find.byKey(const Key('openTour_m1')));
     await tester.pumpAndSettle();
 
-    expect(find.text('A túra aktív'), findsOneWidget);
+    expect(find.text('ÉRKEZÉS'), findsOneWidget);
     expect(find.text('Vezető: Kovács Ádám • 2 résztvevő'), findsOneWidget);
     expect(find.byTooltip('Túra befejezése'), findsNothing);
     expect(find.byTooltip('Kilépés a túra nézetből'), findsOneWidget);

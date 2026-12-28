@@ -5,9 +5,11 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:moto_konvoj/config/map_config.dart';
+import 'package:moto_konvoj/models/map_route.dart';
 import 'package:moto_konvoj/services/api_client.dart';
 import 'package:moto_konvoj/services/mapbox_service.dart';
 import 'package:moto_konvoj/utils/format.dart';
+import 'package:moto_konvoj/utils/route_progress.dart';
 
 void main() {
   group('MapConfig', () {
@@ -178,6 +180,91 @@ void main() {
         ),
       );
     });
+    test('a Directions válaszból a manőver-lépések is bekerülnek', () async {
+      late Uri requested;
+      final client = MockClient((http.Request request) async {
+        requested = request.url;
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'routes': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'distance': 20000.0,
+                'duration': 1200.0,
+                'geometry': <String, dynamic>{
+                  'type': 'LineString',
+                  'coordinates': <List<double>>[
+                    <double>[19.0, 47.0],
+                    <double>[19.1, 47.1],
+                  ],
+                },
+                'legs': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'steps': <Map<String, dynamic>>[
+                      <String, dynamic>{
+                        'name': 'Kossuth utca',
+                        'distance': 5000.0,
+                        'duration': 300.0,
+                        'maneuver': <String, dynamic>{
+                          'type': 'depart',
+                          'modifier': 'right',
+                          'location': <double>[19.0, 47.0],
+                        },
+                      },
+                      <String, dynamic>{
+                        'name': 'Fő út',
+                        'distance': 15000.0,
+                        'duration': 900.0,
+                        'maneuver': <String, dynamic>{
+                          'type': 'turn',
+                          'modifier': 'left',
+                          'location': <double>[19.1, 47.0],
+                        },
+                      },
+                      <String, dynamic>{
+                        'name': '',
+                        'distance': 0.0,
+                        'duration': 0.0,
+                        'maneuver': <String, dynamic>{
+                          'type': 'arrive',
+                          'modifier': 'straight',
+                          'location': <double>[19.1, 47.1],
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          200,
+          headers: <String, String>{
+            'content-type': 'application/json; charset=utf-8',
+          },
+        );
+      });
+
+      final service = MapboxService(httpClient: client, accessToken: 'pk.test');
+      final MapRoute route = await service.directions(
+        const LatLng(47.0, 19.0),
+        const LatLng(47.1, 19.1),
+      );
+
+      expect(requested.queryParameters['steps'], 'true');
+      expect(route.steps, hasLength(3));
+
+      expect(route.steps[0].direction, ManeuverDirection.depart);
+      expect(route.steps[0].startDistanceM, 0);
+
+      expect(route.steps[1].direction, ManeuverDirection.left);
+      expect(route.steps[1].name, 'Fő út');
+      expect(route.steps[1].startDistanceM, 5000);
+      expect(route.steps[1].instruction, 'Fordulj balra');
+      expect(route.steps[1].maneuver.latitude, closeTo(47.0, 1e-6));
+
+      expect(route.steps[2].direction, ManeuverDirection.arrive);
+      expect(route.steps[2].startDistanceM, 20000);
+      expect(route.steps[2].instruction, 'Megérkezel az úti célhoz');
+    });
   });
 
   group('format', () {
@@ -188,6 +275,78 @@ void main() {
       expect(formatDuration(2100), '35 perc');
       expect(formatDuration(9900), '2 ó 45 perc');
       expect(formatDuration(7200), '2 ó');
+    });
+  });
+
+  group('route_progress', () {
+    const MapRoute route = MapRoute(
+      points: <LatLng>[
+        LatLng(47.0, 19.0),
+        LatLng(47.0, 19.1),
+        LatLng(47.1, 19.1),
+      ],
+      distanceM: 18660,
+      durationS: 1200,
+      steps: <RouteStep>[
+        RouteStep(
+          direction: ManeuverDirection.depart,
+          name: 'Indulás út',
+          maneuver: LatLng(47.0, 19.0),
+          distanceM: 7570,
+          durationS: 500,
+          startDistanceM: 0,
+        ),
+        RouteStep(
+          direction: ManeuverDirection.left,
+          name: 'Fő utca',
+          maneuver: LatLng(47.0, 19.1),
+          distanceM: 11100,
+          durationS: 700,
+          startDistanceM: 7570,
+        ),
+        RouteStep(
+          direction: ManeuverDirection.arrive,
+          name: '',
+          maneuver: LatLng(47.1, 19.1),
+          distanceM: 0,
+          durationS: 0,
+          startDistanceM: 18670,
+        ),
+      ],
+    );
+
+    test('a pozíció az útvonal elején: az első kanyar a következő manőver', () {
+      final projected = projectOnRoute(route.points, const LatLng(47.0, 19.01));
+
+      // ~0,01 fok hosszúság a 47. szélességi körön ≈ 760 m.
+      expect(projected.alongM, closeTo(760, 80));
+      expect(projected.offRouteM, lessThan(50));
+
+      final NavigationProgress progress = navigationProgress(
+        route,
+        projected.alongM,
+      );
+
+      expect(progress.nextStep?.direction, ManeuverDirection.left);
+      expect(progress.nextStep?.name, 'Fő utca');
+      expect(progress.distanceToManeuverM, closeTo(6800, 200));
+      expect(progress.remainingDistanceM, closeTo(17900, 300));
+      expect(progress.remainingDurationS, closeTo(1150, 30));
+    });
+
+    test('a kanyar után a következő manőver az érkezés', () {
+      final NavigationProgress progress = navigationProgress(route, 9000);
+
+      expect(progress.nextStep?.direction, ManeuverDirection.arrive);
+      expect(progress.distanceToManeuverM, closeTo(9670, 5));
+    });
+
+    test('az útvonal végén nincs következő manőver, a hátralévő idő 0', () {
+      final NavigationProgress progress = navigationProgress(route, 18660);
+
+      expect(progress.nextStep, isNull);
+      expect(progress.remainingDistanceM, 0);
+      expect(progress.remainingDurationS, 0);
     });
   });
 }
