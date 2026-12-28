@@ -84,6 +84,15 @@ function requireUuid(value, field = 'id') {
   return value;
 }
 
+/** Kötelező szám (pl. GPS-szélesség/hosszúság) adott határok között. */
+function requireNumber(value, field, { min = -Infinity, max = Infinity, integer = false } = {}) {
+  if (value === undefined || value === null || value === '') {
+    throw HttpError.badRequest(`A(z) "${field}" mező kötelező.`);
+  }
+
+  return optionalNumber(value, field, { min, max, integer });
+}
+
 /**
  * Opcionális szám (pl. szélesség/hosszúság, távolság, időtartam).
  * Hiányzó érték -> null. Az [integer] igaz, ha csak egész szám lehet.
@@ -154,6 +163,7 @@ module.exports = {
   requireEmail,
   requirePassword,
   requireUuid,
+  requireNumber,
   optionalNumber,
   optionalDateTime,
   optionalUuidArray,

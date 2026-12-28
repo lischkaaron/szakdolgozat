@@ -117,6 +117,22 @@ function toTour(row, members = [], selfId = null) {
   };
 }
 
+/**
+ * positions tábla sora (+ users JOIN) -> API válasz.
+ * Egy résztvevő legutóbbi ismert pozíciója a túrán.
+ */
+function toPosition(row) {
+  return {
+    userId: row.user_id,
+    displayName: row.display_name ?? null,
+    lat: row.lat,
+    lng: row.lng,
+    speedMps: row.speed_mps ?? null,
+    heading: row.heading ?? null,
+    recordedAt: row.recorded_at ?? null,
+  };
+}
+
 module.exports = {
   toPublicUser,
   toFriend,
@@ -125,4 +141,5 @@ module.exports = {
   toGroupMember,
   toTour,
   toTourMember,
+  toPosition,
 };

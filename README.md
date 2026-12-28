@@ -177,6 +177,26 @@ jelenik meg:
   vezető és a résztvevők száma. A jobb szélen az **X** gombbal a vezető befejezi
   a túrát (`finished`), a résztvevő pedig kilép a nézetből.
 
+### Tagok valós idejű helyzete (Socket.io)
+
+A túra képernyő nyitva tartása alatt minden résztvevő megosztja a saját
+pozícióját, és a többiekét valós időben látja a térképen:
+
+- **Küldés:** a GPS-stream minden új pozícióját a kliens a
+  `POST /api/tours/:id/positions` végpontra küldi, de legfeljebb 5 másodpercenként
+  és csak 10 méter megtétele után (`lib/services/positions_service.dart`).
+- **Fogadás:** a backend a `positions` táblába ment (PostGIS `geom` trigerrel),
+  majd Socket.io-n azonnal kiküldi a túra szobájába (`position:update`). A kliens
+  (socket_io_client) a JWT tokennel kapcsolódik, `tour:join`-nal lép be a
+  szobába, és előbb a `GET /api/tours/:id/positions` végpontról betölti a
+  legutóbbi ismert pozíciókat (`lib/services/tour_realtime.dart`).
+- **Megjelenítés:** a tagok monogramjai a **valódi pozíciójukon** jelennek meg
+  (a saját pozíció külön, nyílként). Amíg egy tagról még nincs pozíció, a
+  jelölője a kiindulópont körül marad.
+
+A Socket.io ugyanazon a porton fut, mint a REST API (`ws://<szerver>:3000`), a
+részletek a `backend/README.md` „Valós idejű csatorna” szakaszában vannak.
+
 ### Kész tesztfelhasználók (fejlesztői adatbázis)
 
 | E-mail | Jelszó | Megjegyzés |

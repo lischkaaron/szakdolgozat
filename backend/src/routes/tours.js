@@ -8,12 +8,14 @@ const {
   requireString,
   optionalString,
   requireUuid,
+  requireNumber,
   optionalNumber,
   optionalDateTime,
   optionalUuidArray,
 } = require('../utils/validate');
-const { toTour, toTourMember } = require('../utils/serializers');
+const { toTour, toTourMember, toPosition } = require('../utils/serializers');
 const { requireAuth } = require('../middleware/auth');
+const { broadcastPosition } = require('../realtime');
 
 const router = express.Router();
 
@@ -477,6 +479,74 @@ router.delete('/:id/members/:userId', asyncHandler(async (req, res) => {
   }
 
   res.status(204).send();
+}));
+
+/**
+ * GET /api/tours/:id/positions
+ * A túra résztvevőinek legutóbbi ismert pozíciója (bárki, aki tag).
+ * 200 -> { positions: [{ userId, displayName, lat, lng, speedMps, heading, recordedAt }] }
+ */
+router.get('/:id/positions', asyncHandler(async (req, res) => {
+  const tourId = requireUuid(req.params.id, 'id');
+  await loadMembership(tourId, req.user.id);
+
+  const result = await query(
+    `SELECT DISTINCT ON (p.user_id)
+            p.user_id, p.lat, p.lng, p.speed_mps, p.heading, p.recorded_at,
+            u.display_name
+     FROM positions p
+     JOIN users u ON u.id = p.user_id
+     WHERE p.tour_id = $1
+     ORDER BY p.user_id, p.recorded_at DESC`,
+    [tourId],
+  );
+
+  res.json({ positions: result.rows.map((row) => toPosition(row)) });
+}));
+
+/**
+ * POST /api/tours/:id/positions
+ * Body: { lat, lng, speedMps?, heading? }
+ * A bejelentkezett (elfogadott) résztvevő aktuális pozíciójának rögzítése.
+ * A pozíció azonnal kimegy a túra többi résztvevőjének Socket.io-n
+ * (`position:update` esemény).
+ * 201 -> { position }
+ */
+router.post('/:id/positions', asyncHandler(async (req, res) => {
+  const tourId = requireUuid(req.params.id, 'id');
+  const membership = await loadMembership(tourId, req.user.id);
+
+  if (membership.status !== 'accepted') {
+    throw HttpError.forbidden(
+      'Csak elfogadott résztvevő oszthat meg pozíciót a túrán.',
+    );
+  }
+
+  const body = req.body || {};
+  const lat = requireNumber(body.lat, 'lat', { min: -90, max: 90 });
+  const lng = requireNumber(body.lng, 'lng', { min: -180, max: 180 });
+  const speedMps = optionalNumber(body.speedMps, 'speedMps', { min: 0, max: 200 });
+  const heading = optionalNumber(body.heading, 'heading', { min: 0, max: 360 });
+
+  const inserted = await query(
+    `INSERT INTO positions (tour_id, user_id, lat, lng, speed_mps, heading)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING user_id, lat, lng, speed_mps, heading, recorded_at`,
+    [tourId, req.user.id, lat, lng, speedMps, heading],
+  );
+
+  const user = await query(
+    'SELECT display_name FROM users WHERE id = $1',
+    [req.user.id],
+  );
+
+  const position = toPosition({
+    ...inserted.rows[0],
+    display_name: user.rows[0] ? user.rows[0].display_name : null,
+  });
+
+  broadcastPosition(tourId, position);
+  res.status(201).json({ position });
 }));
 
 module.exports = router;

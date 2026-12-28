@@ -7,6 +7,7 @@ import 'services/api_client.dart';
 import 'services/friends_service.dart';
 import 'services/groups_service.dart';
 import 'services/http_auth_api.dart';
+import 'services/positions_service.dart';
 import 'services/server_settings.dart';
 import 'services/token_storage.dart';
 import 'services/tours_service.dart';
@@ -19,7 +20,8 @@ Future<void> main() async {
   // ha nincs, a fordítási idejű alapértelmezés (emulátor: 10.0.2.2) él.
   final savedBaseUrl = await ServerSettings().read();
   final apiClient = ApiClient(
-    baseUrl: (savedBaseUrl == null
+    baseUrl:
+        (savedBaseUrl == null
             ? null
             : ApiConfig.normalizeBaseUrl(savedBaseUrl)) ??
         ApiConfig.baseUrl,
@@ -35,6 +37,7 @@ Future<void> main() async {
       friendsService: FriendsService(apiClient),
       groupsService: GroupsService(apiClient),
       toursService: ToursService(apiClient),
+      positionsService: PositionsService(apiClient),
       apiClient: apiClient,
     ),
   );
@@ -47,6 +50,7 @@ class MotorcycleConvoyApp extends StatelessWidget {
     required this.friendsService,
     required this.groupsService,
     required this.toursService,
+    required this.positionsService,
     required this.apiClient,
   });
 
@@ -54,6 +58,7 @@ class MotorcycleConvoyApp extends StatelessWidget {
   final FriendsService friendsService;
   final GroupsService groupsService;
   final ToursService toursService;
+  final PositionsService positionsService;
   final ApiClient apiClient;
 
   @override
@@ -64,6 +69,7 @@ class MotorcycleConvoyApp extends StatelessWidget {
         Provider<FriendsService>.value(value: friendsService),
         Provider<GroupsService>.value(value: groupsService),
         Provider<ToursService>.value(value: toursService),
+        Provider<PositionsService>.value(value: positionsService),
         Provider<ApiClient>.value(value: apiClient),
       ],
       child: MaterialApp(

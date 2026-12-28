@@ -10,6 +10,7 @@ import 'package:moto_konvoj/screens/main_navigation_screen.dart';
 import 'package:moto_konvoj/services/api_client.dart';
 import 'package:moto_konvoj/services/friends_service.dart';
 import 'package:moto_konvoj/services/groups_service.dart';
+import 'package:moto_konvoj/services/positions_service.dart';
 import 'package:moto_konvoj/services/tours_service.dart';
 
 /// Memóriabeli "backend" a tervező és a "Túráim" fül widget tesztjeihez.
@@ -273,6 +274,8 @@ Widget _buildApp(_PlannerBackend backend) {
       Provider<FriendsService>.value(value: FriendsService(client)),
       Provider<GroupsService>.value(value: GroupsService(client)),
       Provider<ToursService>.value(value: ToursService(client)),
+      Provider<PositionsService>.value(value: PositionsService(client)),
+      Provider<ApiClient>.value(value: client),
     ],
     child: const MaterialApp(home: MainNavigationScreen()),
   );

@@ -82,12 +82,34 @@ Bobber tag).
 | POST | `/api/tours/:id/members` | Bearer | Résztvevő meghívása barátból vagy csoportból (csak vezető) |
 | PATCH | `/api/tours/:id/members/me` | Bearer | Meghívás elfogadása / elutasítása |
 | DELETE | `/api/tours/:id/members/:userId` | Bearer | Résztvevő eltávolítása / részvétel lemondása |
+| GET | `/api/tours/:id/positions` | Bearer | A résztvevők legutóbbi ismert pozíciói (csak tag) |
+| POST | `/api/tours/:id/positions` | Bearer | Saját pozíció rögzítése (`{lat, lng, speedMps?, heading?}`) |
 
 Hibák egységes formátumban: `{ "error": { "message": "..." } }`.
 
 A túra státusza csak előre léphet (`draft` → `planned` → `active` → `finished`),
 de a lépések átugorhatók: egy mentett tervezet (`draft`) egyetlen kéréssel
 elindítható (`active`). Visszafelé léptetni nem lehet (HTTP 400).
+
+## Valós idejű csatorna (Socket.io)
+
+A Socket.io ugyanazon a porton fut, mint a REST API (`ws://localhost:3000`).
+
+- **Hitelesítés:** a kézfogásban küldött JWT tokennel
+  (`auth: { token: '<Bearer token>' }`); érvénytelen vagy hiányzó token esetén a
+  kapcsolat elutasítva.
+- **`tour:join`** – `{ tourId }`: belépés a túra szobájába. Csak elfogadott
+  résztvevő léphet be; a válasz ack: `{ ok: true }` vagy `{ ok: false, error }`.
+- **`tour:leave`** – `{ tourId }`: kilépés a szobából.
+- **`position:update`** (szerver → kliens): `{ tourId, position }`, ahol a
+  `position` ugyanolyan alakú, mint a `GET /api/tours/:id/positions` elemei
+  (`userId`, `displayName`, `lat`, `lng`, `speedMps`, `heading`, `recordedAt`).
+
+A `POST /api/tours/:id/positions` kérés rögzíti a pozíciót a `positions`
+táblába (a PostGIS `geom` mezőt trigger tölti), majd azonnal kiküldi a
+`position:update` eseményt a túra szobájában lévő összes kliensnek – így a
+többi résztvevő térképén valós időben mozognak a jelölők. A szoba üzeneteit
+mindenki megkapja, a saját pozícióját a kliens azonosító alapján szűri.
 
 ## Kézi tesztelés (PowerShell)
 

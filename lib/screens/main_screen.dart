@@ -8,9 +8,12 @@ import 'package:provider/provider.dart';
 
 import '../config/map_config.dart';
 import '../models/map_route.dart';
+import '../models/member_position.dart';
 import '../models/tour.dart';
 import '../services/api_client.dart';
 import '../services/mapbox_service.dart';
+import '../services/positions_service.dart';
+import '../services/tour_realtime.dart';
 import '../services/tours_service.dart';
 import '../utils/format.dart';
 import '../utils/route_progress.dart';
@@ -57,21 +60,88 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
   /// A navigációs állapot: hátralévő táv/idő és a következő manőver.
   NavigationProgress? _progress;
 
+  /// Valós idejű kapcsolat a túrához (Socket.io) és a tagok legutóbbi pozíciói.
+  TourRealtime? _realtime;
+  StreamSubscription<MemberPosition>? _positionUpdates;
+  final Map<String, MemberPosition> _memberPositions =
+      <String, MemberPosition>{};
+
+  /// A saját pozíció küldésének szabályozása (ne menjen minden GPS-fixnél).
+  DateTime? _lastSendAt;
+  LatLng? _lastSentPoint;
+
   BikeTour get _tour => widget.tour;
   ToursService get _toursService => context.read<ToursService>();
+  PositionsService get _positionsService => context.read<PositionsService>();
 
   @override
   void initState() {
     super.initState();
     _loadRoute();
     _startPositionTracking();
+    _startRealtime();
   }
 
   @override
   void dispose() {
+    _positionUpdates?.cancel();
+    _realtime?.dispose();
     _positionSub?.cancel();
     _mapbox.close();
     super.dispose();
+  }
+
+  /// Valós idejű kapcsolat: belépünk a túra szobájába (Socket.io), lekérjük a
+  /// legutóbbi pozíciókat, majd figyeljük a frissítéseket (`position:update`).
+  ///
+  /// Csak beállított Mapbox tokennel indul, így a tesztek nem nyitnak hálózatot.
+  Future<void> _startRealtime() async {
+    if (!MapConfig.isConfigured || !_tour.hasCoordinates) {
+      return;
+    }
+
+    final ApiClient client = context.read<ApiClient>();
+    final String? token = client.token;
+
+    if (token == null || token.isEmpty) {
+      return;
+    }
+
+    final TourRealtime realtime = TourRealtime(
+      apiBaseUrl: client.baseUrl,
+      token: token,
+    );
+
+    _positionUpdates = realtime.positions.listen(_onMemberPosition);
+    _realtime = realtime;
+    realtime.connect(_tour.id);
+
+    try {
+      final List<MemberPosition> initial = await _positionsService
+          .fetchPositions(_tour.id);
+
+      if (!mounted || initial.isEmpty) {
+        return;
+      }
+
+      setState(() {
+        for (final MemberPosition position in initial) {
+          _memberPositions[position.userId] = position;
+        }
+      });
+    } on ApiException {
+      // A korábbi pozíciók hiánya nem akadály: a socket frissítései megjönnek.
+    }
+  }
+
+  void _onMemberPosition(MemberPosition position) {
+    if (!mounted || position.userId.isEmpty) {
+      return;
+    }
+
+    setState(() {
+      _memberPositions[position.userId] = position;
+    });
   }
 
   /// A túra útvonalának lekérése a Mapbox Directions API-ból (manőverekkel).
@@ -155,6 +225,45 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
       }
       _progress = _computeProgress(point);
     });
+
+    unawaited(_publishPosition(position));
+  }
+
+  /// A saját pozíció felküldése a backendre, hogy a többi résztvevő térképén
+  /// valós időben frissüljön: legfeljebb 5 másodpercenként és 10 méter után.
+  Future<void> _publishPosition(Position position) async {
+    if (!MapConfig.isConfigured) {
+      return;
+    }
+
+    final DateTime now = DateTime.now();
+    final LatLng point = LatLng(position.latitude, position.longitude);
+    final LatLng? lastPoint = _lastSentPoint;
+    final DateTime? lastAt = _lastSendAt;
+
+    final bool movedEnough =
+        lastPoint == null || distanceMeters(lastPoint, point) >= 10;
+    final bool waitedEnough =
+        lastAt == null || now.difference(lastAt) >= const Duration(seconds: 5);
+
+    if (!movedEnough || !waitedEnough) {
+      return;
+    }
+
+    _lastSendAt = now;
+    _lastSentPoint = point;
+
+    try {
+      await _positionsService.sendPosition(
+        _tour.id,
+        lat: position.latitude,
+        lng: position.longitude,
+        speedMps: position.speed >= 0 ? position.speed : null,
+        heading: position.heading >= 0 ? position.heading : null,
+      );
+    } on ApiException {
+      // A pozícióküldés hibája nem akadályozza a navigációt.
+    }
   }
 
   /// A navigációs állapot a pozíció és a betöltött útvonal alapján.
@@ -187,10 +296,21 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
 
       final members = _tour.acceptedMembers;
       for (var i = 0; i < members.length; i++) {
+        final TourMember member = members[i];
+
+        // A saját pozíciót külön, nyílként rajzoljuk (lent).
+        if (member.isSelf && _myPosition != null) {
+          continue;
+        }
+
+        // Ha érkezett valós pozíció a tagról (REST vagy Socket.io), azt
+        // használjuk; különben a kiindulópont körül jelenik meg.
+        final MemberPosition? live = _memberPositions[member.userId];
+
         markers.add(
           TourMapMarker(
-            point: _spreadAround(origin, i, members.length),
-            label: members[i].initials,
+            point: live?.point ?? _spreadAround(origin, i, members.length),
+            label: member.initials,
           ),
         );
       }

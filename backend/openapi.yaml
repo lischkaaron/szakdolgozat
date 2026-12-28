@@ -673,6 +673,70 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/tours/{id}/positions:
+    get:
+      tags: [Tours]
+      summary: A túra résztvevőinek legutóbbi pozíciói
+      description: Minden résztvevő legutóbb rögzített pozíciója (csak a túra tagjának).
+      operationId: getTourPositions
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Legutóbbi pozíciók
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  positions:
+                    type: array
+                    items: { $ref: '#/components/schemas/Position' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Tours]
+      summary: Saját pozíció rögzítése
+      description: >
+        A bejelentkezett (elfogadott) résztvevő aktuális GPS-pozíciójának mentése.
+        A szerver a pozíciót azonnal kiküldi a túra többi résztvevőjének
+        Socket.io-n (`position:update` esemény).
+      operationId: postTourPosition
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lat, lng]
+              properties:
+                lat: { type: number, format: double, minimum: -90, maximum: 90 }
+                lng: { type: number, format: double, minimum: -180, maximum: 180 }
+                speedMps: { type: number, format: double, minimum: 0, maximum: 200, nullable: true }
+                heading: { type: number, format: double, minimum: 0, maximum: 360, nullable: true }
+      responses:
+        '201':
+          description: Rögzített pozíció
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  position: { $ref: '#/components/schemas/Position' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -816,6 +880,18 @@ components:
         members:
           type: array
           items: { $ref: '#/components/schemas/TourMember' }
+
+    Position:
+      type: object
+      description: Egy résztvevő legutóbbi ismert pozíciója a túrán.
+      properties:
+        userId: { type: string, format: uuid }
+        displayName: { type: string, nullable: true }
+        lat: { type: number, format: double }
+        lng: { type: number, format: double }
+        speedMps: { type: number, format: double, nullable: true }
+        heading: { type: number, format: double, nullable: true }
+        recordedAt: { type: string, format: date-time }
 
     AuthResponse:
       type: object

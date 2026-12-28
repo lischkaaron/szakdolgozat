@@ -35,6 +35,9 @@ class ApiClient {
 
   String? _token;
 
+  /// Az aktuálisan beállított JWT token (pl. a Socket.io kapcsolathoz).
+  String? get token => _token;
+
   void setToken(String? token) {
     _token = token;
   }
