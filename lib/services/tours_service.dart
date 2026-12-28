@@ -30,11 +30,21 @@ class ToursService {
   ///
   /// [status] jellemzően `draft` (mentés) vagy `active` (indítás). A
   /// [inviteUserIds] barátok, az [inviteGroupIds] saját csoportok azonosítói.
+  ///
+  /// Az indulás és az úti cél koordinátái, valamint a Mapbox Directions által
+  /// adott [distanceM] / [durationS] opcionálisak (ha vannak, a térkép ezekből
+  /// rajzol útvonalat).
   Future<BikeTour> createTour({
     required String originName,
     required String destinationName,
     String? title,
     String status = 'planned',
+    double? originLat,
+    double? originLng,
+    double? destinationLat,
+    double? destinationLng,
+    int? distanceM,
+    int? durationS,
     List<String> inviteUserIds = const <String>[],
     List<String> inviteGroupIds = const <String>[],
   }) async {
@@ -46,6 +56,20 @@ class ToursService {
 
     if (title != null && title.isNotEmpty) {
       body['title'] = title;
+    }
+    if (originLat != null && originLng != null) {
+      body['originLat'] = originLat;
+      body['originLng'] = originLng;
+    }
+    if (destinationLat != null && destinationLng != null) {
+      body['destinationLat'] = destinationLat;
+      body['destinationLng'] = destinationLng;
+    }
+    if (distanceM != null) {
+      body['distanceM'] = distanceM;
+    }
+    if (durationS != null) {
+      body['durationS'] = durationS;
     }
     if (inviteUserIds.isNotEmpty) {
       body['inviteUserIds'] = inviteUserIds;

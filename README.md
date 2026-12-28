@@ -38,12 +38,23 @@ Részletek, végpontlista és curl példák: [`backend/README.md`](backend/READM
 
 ```powershell
 flutter pub get
-flutter run          # Android emulátor: 10.0.2.2 (alapértelmezett)
+
+# 1) Mapbox token nélkül (a térkép a tartalék placeholdert mutatja):
+flutter run
+
+# 2) Valódi Mapbox térképpel (ajánlott) – a public token a Mapbox fiókodból:
+flutter run --dart-define=MAPBOX_ACCESS_TOKEN=pk.eyJ1Ijoi...
+
+# 3) Fizikai telefon USB-n (adb reverse) + Mapbox:
+adb reverse tcp:3000 tcp:3000
+flutter run --dart-define=API_BASE_URL=http://localhost:3000/api `
+  --dart-define=MAPBOX_ACCESS_TOKEN=pk.eyJ1Ijoi...
 ```
 
 - **Android emulátor:** `http://10.0.2.2:3000/api` (ez az alapértelmezés)
 - **Fizikai telefon USB-n (ajánlott):** `adb reverse tcp:3000 tcp:3000`, majd
   a login képernyő alján a **Szerver:** gomb → `http://localhost:3000/api`
+  (vagy `--dart-define=API_BASE_URL=http://localhost:3000/api`)
 - **Fizikai telefon Wi-Fi-n:** `--dart-define=API_BASE_URL=http://<számítógép-LAN-IP>:3000/api`
 - **iOS szimulátor / asztali:** `--dart-define=API_BASE_URL=http://localhost:3000/api`
 
@@ -103,6 +114,47 @@ A túra képernyő a megnyitott túra valós adatait mutatja: az útvonalat, a
 résztvevők számát és a vezetőt. A felső X gombbal a vezető befejezi a túrát
 (`PATCH /api/tours/:id` → `finished`), a résztvevő pedig kilép a túra nézetből
 (a túra a vezetőnél tovább fut). A lista lehúzással frissíthető.
+
+### Valódi térkép: Mapbox
+
+A térkép a **Mapbox** stílus-csempéit használja (`flutter_map` + Mapbox
+`outdoors-v12` stílus, 512 px-es retina csempék), a helykeresés a **Mapbox
+Geocoding API**, az útvonal pedig a **Mapbox Directions API** (vezetési profil)
+eredménye.
+
+**Token beszerzése (ingyenes):**
+
+1. Regisztráció: <https://account.mapbox.com/auth/signup/>
+2. Belépés után: <https://account.mapbox.com/access-tokens/> – a lista tetején a
+   **Default public token** (`pk.eyJ1Ijoi...`). Ez minden „public” jogosultságot
+   tartalmaz (csempék, geocoding, directions), nekünk ez elég.
+3. A tokent fordítási paraméterként adjuk át
+   (`--dart-define=MAPBOX_ACCESS_TOKEN=...`), így nem kerül a verziókezelőbe.
+   Ha nincs megadva, a térkép a tartalék (placeholder) nézetet mutatja, és a
+   tervező a beépített népszerű úti célok listáját használja.
+
+**Mit tud a térkép:**
+
+- **Tervezés fül, 0. lépés:** a keresősáv a Mapbox Geocoding találatait listázza
+  (magyar nyelvű, Magyarországra szűrt találatok, 350 ms késleltetéssel); a
+  kiválasztott úti célra a térkép rárepül. A **Jelenlegi tartózkodási hely**
+  induláshoz a `geolocator` csomag kéri le a GPS-pozíciót (Android/iOS
+  engedélykéréssel), de beírható más indulási hely is (ezt is geocoding oldja fel).
+- **Tervezés fül, 1–2. lépés:** a **Mapbox Directions** által számolt valódi
+  útvonal jelenik meg a térképen, távolsággal és menetidővel; ezek a túra
+  mentésekor a backendre is bekerülnek (`originLat`, `originLng`,
+  `destinationLat`, `destinationLng`, `distanceM`, `durationS`).
+- **Túra képernyő:** a megnyitott túra a valódi térképen, a mentett koordináták
+  alapján rajzolt útvonallal; a résztvevők monogramjai a kiindulópont körül
+  jelennek meg (az élő helyzet a következő fejlesztési szakaszban kerül ide).
+  A korábbi, koordináta nélkül mentett túrák továbbra is a placeholder térképen
+  látszanak.
+- A térkép jobb alsó sarkában a Mapbox által előírt **© Mapbox © OpenStreetMap**
+  hivatkozás szerepel.
+
+**Engedélyek:** Android `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`
+(`android/app/src/main/AndroidManifest.xml`), iOS
+`NSLocationWhenInUseUsageDescription` (`ios/Runner/Info.plist`).
 
 ### Kész tesztfelhasználók (fejlesztői adatbázis)
 

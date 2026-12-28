@@ -1,15 +1,23 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
+import '../config/map_config.dart';
 import '../models/friend.dart';
 import '../models/group.dart';
+import '../models/map_route.dart';
 import '../models/tour.dart';
 import '../services/api_client.dart';
 import '../services/friends_service.dart';
 import '../services/groups_service.dart';
+import '../services/mapbox_service.dart';
 import '../services/tours_service.dart';
 import '../widgets/app_widgets.dart';
 import '../widgets/map_placeholder.dart';
+import '../widgets/mapbox_map_view.dart';
 
 // ---------------------------------------------------------------------------
 // 2. KÉPERNYŐ: TÚRATERVEZŐ ÉS AI AJÁNLÓ NÉZET
@@ -31,7 +39,7 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
   // 0 = térkép + úti cél keresése, 1 = útvonal a térképen, 2 = AI elemzés
   int _step = 0;
 
-  // A keresősáv javaslatai (a prototípusban statikus helylista).
+  // A keresősáv javaslatai, ha nincs Mapbox token (tartalék lista).
   static const List<String> _popularPlaces = <String>[
     'Balatonfüred',
     'Eger',
@@ -49,6 +57,25 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
 
   String? _destination;
   bool _useCurrentLocation = true;
+
+  // --- Mapbox: helykeresés, útvonal, aktuális helyzet ----------------------
+  final MapboxService _mapbox = MapboxService();
+
+  Timer? _searchDebounce;
+  List<PlaceSuggestion> _suggestions = const <PlaceSuggestion>[];
+  bool _searching = false;
+  String? _searchError;
+
+  /// A kiválasztott úti cél és az indulás koordinátái.
+  LatLng? _destinationPoint;
+  LatLng? _originPoint;
+
+  /// Az aktuális helyzet (ha a helymeghatározás elérhető).
+  LatLng? _currentPosition;
+
+  /// A Mapbox Directions által számolt útvonal.
+  MapRoute? _route;
+  bool _routing = false;
 
   // A túrához meghívható barátok és csoportok a backendről.
   List<Friend> _friends = const <Friend>[];
@@ -115,6 +142,8 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
+    _mapbox.close();
     _destinationFocus.removeListener(_handleDestinationFocusChange);
     _destinationFocus.dispose();
     _destinationController.dispose();
@@ -137,15 +166,9 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
 
   String get _destinationLabel => _destination ?? 'Eger';
 
-  // Az útvonal a választott indulással és úti céllal jelenik meg a térképen.
+  // Tartalék (token nélküli) térkép jelölői: indulás és úti cél.
   List<MapPin> get _routePins => <MapPin>[
     MapPin(left: 0.12, top: 0.82, label: _originLabel, type: MapPinType.start),
-    const MapPin(
-      left: 0.44,
-      top: 0.66,
-      label: 'Mátra',
-      type: MapPinType.waypoint,
-    ),
     MapPin(
       left: 0.70,
       top: 0.20,
@@ -154,14 +177,275 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
     ),
   ];
 
-  List<String> get _filteredPlaces {
-    final String query = _destinationController.text.trim().toLowerCase();
-    if (query.isEmpty) {
-      return _popularPlaces;
+  /// A keresősáv alatt megjelenő javaslatok.
+  ///
+  /// Mapbox token esetén a Geocoding API találatai, egyébként a beépített
+  /// népszerű úti célok (a keresett szövegre szűrve).
+  List<_Suggestion> get _filteredSuggestions {
+    if (!MapConfig.isConfigured) {
+      final String query = _destinationController.text.trim().toLowerCase();
+      return _popularPlaces
+          .where(
+            (String place) =>
+                query.isEmpty || place.toLowerCase().contains(query),
+          )
+          .map(
+            (String place) =>
+                _Suggestion(name: place, subtitle: 'Népszerű úti cél'),
+          )
+          .toList();
     }
-    return _popularPlaces
-        .where((String place) => place.toLowerCase().contains(query))
+
+    return _suggestions
+        .map(
+          (PlaceSuggestion place) => _Suggestion(
+            name: place.name,
+            subtitle: place.address,
+            coordinates: place.coordinates,
+          ),
+        )
         .toList();
+  }
+
+  /// A keresett szöveg változásakor: token esetén késleltetett Mapbox keresés,
+  /// token nélkül a beépített lista szűrése történik.
+  void _onDestinationChanged(String query) {
+    setState(() {
+      // A keresett szöveg módosításakor a korábbi választás érvényét veszti.
+      _destination = null;
+      _destinationPoint = null;
+      _searchError = null;
+    });
+
+    _searchDebounce?.cancel();
+
+    if (!MapConfig.isConfigured) {
+      return;
+    }
+
+    final String trimmed = query.trim();
+
+    if (trimmed.length < 2) {
+      setState(() {
+        _suggestions = const <PlaceSuggestion>[];
+        _searching = false;
+      });
+      return;
+    }
+
+    setState(() => _searching = true);
+    _searchDebounce = Timer(
+      const Duration(milliseconds: 350),
+      () => _searchPlaces(trimmed),
+    );
+  }
+
+  /// Helykeresés a Mapbox Geocoding API-val.
+  Future<void> _searchPlaces(String query) async {
+    try {
+      final List<PlaceSuggestion> results = await _mapbox.searchPlaces(
+        query,
+        proximity: _currentPosition,
+      );
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _suggestions = results;
+        _searching = false;
+      });
+    } on ApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _suggestions = const <PlaceSuggestion>[];
+        _searching = false;
+        _searchError = error.message;
+      });
+    }
+  }
+
+  /// Enter az úti cél mezőben: token esetén az első Mapbox találatot választja,
+  /// egyébként a beírt szöveget használja.
+  Future<void> _submitDestination(String value) async {
+    final String place = value.trim();
+
+    if (place.isEmpty) {
+      return;
+    }
+
+    if (!MapConfig.isConfigured) {
+      _selectDestination(_Suggestion(name: place, subtitle: ''));
+      return;
+    }
+
+    setState(() => _searching = true);
+
+    try {
+      final List<PlaceSuggestion> results = await _mapbox.searchPlaces(
+        place,
+        proximity: _currentPosition,
+        limit: 1,
+      );
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() => _searching = false);
+
+      if (results.isEmpty) {
+        _showMessage(context, 'Nem található ilyen hely: $place');
+        return;
+      }
+
+      _selectDestination(
+        _Suggestion(
+          name: results.first.name,
+          subtitle: results.first.address,
+          coordinates: results.first.coordinates,
+        ),
+      );
+    } on ApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() => _searching = false);
+      _showMessage(context, error.message);
+    }
+  }
+
+  /// A 0. lépés lezárása: az indulás és az úti cél koordinátáinak
+  /// meghatározása, majd az útvonal lekérése a Mapbox Directions API-ból.
+  ///
+  /// Token nélkül nincs mit lekérni: rögtön a következő lépésre lépünk.
+  Future<void> _startPlanning() async {
+    FocusScope.of(context).unfocus();
+
+    if (!MapConfig.isConfigured) {
+      _goTo(1);
+      return;
+    }
+
+    if (_routing) {
+      return;
+    }
+
+    setState(() => _routing = true);
+
+    try {
+      final LatLng? origin = await _resolveOrigin();
+      final LatLng? destination = _destinationPoint;
+
+      if (!mounted) {
+        return;
+      }
+
+      if (origin == null || destination == null) {
+        setState(() => _routing = false);
+        _showMessage(
+          context,
+          origin == null
+              ? 'Nem sikerült meghatározni az indulási helyet.'
+              : 'Válassz úti célt a találatok közül.',
+        );
+        return;
+      }
+
+      final MapRoute route = await _mapbox.directions(origin, destination);
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _originPoint = origin;
+        _route = route;
+        _routing = false;
+        _step = 1;
+      });
+    } on ApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() => _routing = false);
+      _showMessage(context, error.message);
+    }
+  }
+
+  /// Az indulás koordinátája: aktuális helyzet (GPS) vagy a beírt hely keresése.
+  Future<LatLng?> _resolveOrigin() async {
+    if (_useCurrentLocation) {
+      final LatLng? position = await _locate();
+
+      if (position != null) {
+        _currentPosition = position;
+      }
+
+      return position;
+    }
+
+    final String typed = _originController.text.trim();
+
+    if (typed.isEmpty) {
+      return null;
+    }
+
+    final List<PlaceSuggestion> results = await _mapbox.searchPlaces(
+      typed,
+      proximity: _currentPosition,
+      limit: 1,
+    );
+
+    return results.isEmpty ? null : results.first.coordinates;
+  }
+
+  /// Az aktuális helyzet lekérése a geolocator csomaggal (engedélykéréssel).
+  Future<LatLng?> _locate() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        if (mounted) {
+          _showMessage(
+            context,
+            'A helymeghatározás ki van kapcsolva – add meg az indulási helyet.',
+          );
+        }
+        return null;
+      }
+
+      LocationPermission permission = await Geolocator.checkPermission();
+
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        if (mounted) {
+          _showMessage(
+            context,
+            'Nincs helymeghatározási engedély – add meg az indulási helyet.',
+          );
+        }
+        return null;
+      }
+
+      final Position position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+        ),
+      );
+
+      return LatLng(position.latitude, position.longitude);
+    } on Exception {
+      return null;
+    }
   }
 
   void _goTo(int step) {
@@ -208,6 +492,12 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
         originName: _originLabel,
         destinationName: _destinationLabel,
         status: status,
+        originLat: _originPoint?.latitude,
+        originLng: _originPoint?.longitude,
+        destinationLat: _destinationPoint?.latitude,
+        destinationLng: _destinationPoint?.longitude,
+        distanceM: _route?.distanceM,
+        durationS: _route?.durationS,
         inviteUserIds: _selectedFriendIds.toList(),
         inviteGroupIds: _selectedGroupIds.toList(),
       );
@@ -257,17 +547,11 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
             _SelectedRouteCard(
               origin: _originLabel,
               destination: _destinationLabel,
+              distanceLabel: _route?.distanceLabel,
+              durationLabel: _route?.durationLabel,
             ),
             const SizedBox(height: 12),
-            SizedBox(
-              height: _step == 1 ? 240 : 160,
-              child: MapPlaceholder(
-                showRoute: true,
-                pins: _routePins,
-                caption: 'Előnézet: a kiválasztott útvonal',
-                borderRadius: BorderRadius.circular(16),
-              ),
-            ),
+            SizedBox(height: _step == 1 ? 240 : 160, child: _buildRouteMap()),
           ],
           if (_step == 1) ...[
             const SizedBox(height: 12),
@@ -382,6 +666,40 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
     );
   }
 
+  // Az útvonal-térkép az 1–2. lépésben: valódi Mapbox térkép a számolt
+  // útvonallal, token nélkül a korábbi placeholder.
+  Widget _buildRouteMap() {
+    if (!MapConfig.isConfigured) {
+      return MapPlaceholder(
+        showRoute: true,
+        pins: _routePins,
+        caption: 'Előnézet: a kiválasztott útvonal',
+        borderRadius: BorderRadius.circular(16),
+      );
+    }
+
+    return MapboxMapView(
+      markers: <TourMapMarker>[
+        if (_originPoint != null)
+          TourMapMarker(
+            point: _originPoint!,
+            label: _originLabel,
+            type: MapPinType.start,
+          ),
+        if (_destinationPoint != null)
+          TourMapMarker(
+            point: _destinationPoint!,
+            label: _destinationLabel,
+            type: MapPinType.end,
+          ),
+      ],
+      route: _route?.points ?? const <LatLng>[],
+      caption: 'Előnézet: a kiválasztott útvonal',
+      borderRadius: BorderRadius.circular(16),
+      fitPadding: const EdgeInsets.all(36),
+    );
+  }
+
   // 0. lépés: csak a térkép látszik, felül az úti cél keresősávval.
   // Az úti cél kiválasztása után jelenik meg az indulási hely választó.
   Widget _buildDestinationMapStep() {
@@ -389,18 +707,18 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
       body: Stack(
         children: [
           Positioned.fill(
-            child: MapPlaceholder(
-              pins: _destination == null
-                  ? const <MapPin>[]
-                  : <MapPin>[
-                      MapPin(
-                        left: 0.70,
-                        top: 0.20,
-                        label: _destination!,
+            child: MapboxMapView(
+              markers: _destinationPoint == null
+                  ? const <TourMapMarker>[]
+                  : <TourMapMarker>[
+                      TourMapMarker(
+                        point: _destinationPoint!,
+                        label: _destination ?? '',
                         type: MapPinType.end,
                       ),
                     ],
               caption: 'Keresd meg a térképen, hová szeretnél menni',
+              fitPadding: const EdgeInsets.fromLTRB(48, 130, 48, 240),
             ),
           ),
           Align(
@@ -456,11 +774,8 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
         controller: _destinationController,
         focusNode: _destinationFocus,
         textInputAction: TextInputAction.search,
-        onChanged: (_) => setState(() {
-          // A keresett szöveg módosításakor a korábbi választás érvényét veszti.
-          _destination = null;
-        }),
-        onSubmitted: _selectDestination,
+        onChanged: _onDestinationChanged,
+        onSubmitted: _submitDestination,
         decoration: InputDecoration(
           hintText: 'Hová szeretnél menni?',
           prefixIcon: const Icon(Icons.search_rounded),
@@ -483,9 +798,9 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
     );
   }
 
-  // A keresősáv alatti javaslatlista (népszerű helyek / találatok).
+  // A keresősáv alatti javaslatlista (Mapbox találatok vagy tartalék lista).
   Widget _buildSuggestions() {
-    final List<String> suggestions = _filteredPlaces;
+    final List<_Suggestion> suggestions = _filteredSuggestions;
     final String query = _destinationController.text.trim();
 
     return Material(
@@ -505,18 +820,49 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
                 style: sectionLabelStyle,
               ),
             ),
-            for (final String place in suggestions)
+            if (_searching)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    SizedBox(width: 10),
+                    Text('Helyek keresése…', style: TextStyle(fontSize: 13)),
+                  ],
+                ),
+              ),
+            if (_searchError != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                child: Text(
+                  _searchError!,
+                  style: TextStyle(fontSize: 12, color: Colors.red.shade700),
+                ),
+              ),
+            for (final _Suggestion place in suggestions)
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.location_on_outlined, size: 20),
-                title: Text(place),
+                title: Text(place.name),
+                subtitle: place.subtitle.isEmpty || place.subtitle == place.name
+                    ? null
+                    : Text(
+                        place.subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11),
+                      ),
                 onTap: () => _selectDestination(place),
               ),
-            if (suggestions.isEmpty)
+            if (!_searching && suggestions.isEmpty && _searchError == null)
               const Padding(
                 padding: EdgeInsets.fromLTRB(16, 8, 16, 12),
                 child: Text(
-                  'Nincs a listában – írd be az úti célt, és nyomj Entert.',
+                  'Nincs találat – írd be az úti célt, és nyomj Entert.',
                   style: TextStyle(fontSize: 13),
                 ),
               ),
@@ -527,15 +873,17 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
   }
 
   // Úti cél kiválasztása: ekkor jelenik meg a honnan választó.
-  void _selectDestination(String value) {
-    final String place = value.trim();
-    if (place.isEmpty) {
+  void _selectDestination(_Suggestion suggestion) {
+    if (suggestion.name.trim().isEmpty) {
       return;
     }
 
     setState(() {
-      _destination = place;
-      _destinationController.text = place;
+      _destination = suggestion.name;
+      _destinationPoint = suggestion.coordinates;
+      _destinationController.text = suggestion.name;
+      _suggestions = const <PlaceSuggestion>[];
+      _searchError = null;
     });
     _destinationFocus.unfocus();
   }
@@ -543,6 +891,9 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
   void _clearDestination() {
     setState(() {
       _destination = null;
+      _destinationPoint = null;
+      _suggestions = const <PlaceSuggestion>[];
+      _searchError = null;
       _destinationController.clear();
     });
     _destinationFocus.requestFocus();
@@ -552,6 +903,11 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
     setState(() {
       _step = 0;
       _destination = null;
+      _destinationPoint = null;
+      _originPoint = null;
+      _route = null;
+      _suggestions = const <PlaceSuggestion>[];
+      _searchError = null;
       _useCurrentLocation = true;
       _destinationController.clear();
       _originController.clear();
@@ -637,16 +993,11 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
             const SizedBox(height: 14),
             ElevatedButton.icon(
               style: _primaryButtonStyle(),
-              onPressed: canContinue
-                  ? () {
-                      FocusScope.of(context).unfocus();
-                      _goTo(1);
-                    }
-                  : null,
+              onPressed: canContinue && !_routing ? _startPlanning : null,
               icon: const Icon(Icons.alt_route_rounded),
-              label: const Text(
-                'TOVÁBB A TERVEZÉSHEZ',
-                style: TextStyle(fontWeight: FontWeight.bold),
+              label: Text(
+                _routing ? 'ÚTVONAL KERESÉSE…' : 'TOVÁBB A TERVEZÉSHEZ',
+                style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
           ],
@@ -915,10 +1266,21 @@ class _SelectedRouteCard extends StatelessWidget {
   final String origin;
   final String destination;
 
-  const _SelectedRouteCard({required this.origin, required this.destination});
+  /// A Mapbox Directions által számolt távolság és menetidő (ha van).
+  final String? distanceLabel;
+  final String? durationLabel;
+
+  const _SelectedRouteCard({
+    required this.origin,
+    required this.destination,
+    this.distanceLabel,
+    this.durationLabel,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final bool hasRouteDetails = distanceLabel != null && durationLabel != null;
+
     return Card(
       color: Colors.white,
       elevation: 2,
@@ -932,14 +1294,16 @@ class _SelectedRouteCard extends StatelessWidget {
             const Text('KIVÁLASZTOTT ÚTVONAL', style: sectionLabelStyle),
             const SizedBox(height: 6),
             Text(
-              '$origin ➔ Mátra ➔ $destination',
+              '$origin ➔ $destination',
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
-            const SizedBox(height: 6),
-            Text(
-              'Táv: 165 km  •  Becsült idő: 2 óra 45 perc',
-              style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
-            ),
+            if (hasRouteDetails) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Táv: $distanceLabel  •  Becsült idő: $durationLabel',
+                style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+              ),
+            ],
           ],
         ),
       ),
@@ -1077,4 +1441,25 @@ class _InviteChip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Egy sor a keresősáv javaslatai közül.
+///
+/// Mapbox találatnál van koordináta (a térképre is felkerül), a beépített
+/// tartalék listánál nincs.
+class _Suggestion {
+  const _Suggestion({
+    required this.name,
+    required this.subtitle,
+    this.coordinates,
+  });
+
+  /// A hely neve (a lista címe).
+  final String name;
+
+  /// A cím / leírás (Mapboxnál a teljes helynév).
+  final String subtitle;
+
+  /// A hely koordinátája, ha ismert.
+  final LatLng? coordinates;
 }

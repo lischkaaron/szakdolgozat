@@ -327,7 +327,7 @@ void main() {
 
     // Az útvonal a kiválasztott indulással és úti céllal jelenik meg.
     expect(find.text('KIVÁLASZTOTT ÚTVONAL'), findsOneWidget);
-    expect(find.text('Jelenlegi hely ➔ Mátra ➔ Eger'), findsOneWidget);
+    expect(find.text('Jelenlegi hely ➔ Eger'), findsOneWidget);
 
     // AI elemzés, majd a túra indítása a tervezés végén.
     await tester.scrollUntilVisible(
@@ -467,7 +467,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('KIVÁLASZTOTT ÚTVONAL'), findsOneWidget);
-    expect(find.text('Budapest ➔ Mátra ➔ Eger'), findsOneWidget);
+    expect(find.text('Budapest ➔ Eger'), findsOneWidget);
   });
 
   testWidgets('A túra mentése a kiválasztott barátokkal a backendre kerül', (

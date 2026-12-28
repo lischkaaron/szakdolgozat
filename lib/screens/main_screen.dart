@@ -1,11 +1,19 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
+import '../config/map_config.dart';
+import '../models/map_route.dart';
 import '../models/tour.dart';
 import '../services/api_client.dart';
+import '../services/mapbox_service.dart';
 import '../services/tours_service.dart';
+import '../utils/format.dart';
 import '../widgets/app_widgets.dart';
 import '../widgets/map_placeholder.dart';
+import '../widgets/mapbox_map_view.dart';
 
 // ---------------------------------------------------------------------------
 // 1. KÉPERNYŐ: TÚRA KÉPERNYŐ – térkép, gyorsgombok és a honnan-hová útvonal.
@@ -37,12 +45,129 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
   /// Éppen fut-e a "túra befejezése" kérés (közben a gomb letiltva).
   bool _finishing = false;
 
+  /// Mapbox útvonal-lekérdezés a túra koordinátái alapján.
+  final MapboxService _mapbox = MapboxService();
+  MapRoute? _route;
+
   BikeTour get _tour => widget.tour;
   ToursService get _toursService => context.read<ToursService>();
 
-  /// A térképen megjelenő jelölők: indulás, az elfogadott résztvevők
-  /// (a placeholder útvonal belső pontjain, körbeérve) és az úti cél.
-  List<MapPin> get _pins {
+  @override
+  void initState() {
+    super.initState();
+    _loadRoute();
+  }
+
+  @override
+  void dispose() {
+    _mapbox.close();
+    super.dispose();
+  }
+
+  /// A túra útvonalának lekérése a Mapbox Directions API-ból.
+  ///
+  /// Csak akkor indul kérés, ha a túrához mentettük a két végpont koordinátáját
+  /// és be van állítva a Mapbox token; különben a tartalék térkép jelenik meg.
+  Future<void> _loadRoute() async {
+    final LatLng? from = _tour.originLatLng;
+    final LatLng? to = _tour.destinationLatLng;
+
+    if (from == null || to == null || !MapConfig.isConfigured) {
+      return;
+    }
+
+    try {
+      final MapRoute route = await _mapbox.directions(from, to);
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() => _route = route);
+    } on ApiException {
+      // Az útvonal hiánya nem akadálya a túra lebonyolításának: a jelölők
+      // ilyenkor is látszanak, csak a vonal marad el.
+    }
+  }
+
+  /// A valódi térkép jelölői: indulás, a résztvevők monogramjai (a
+  /// kiindulópont körül, amíg nincs élő helyzetük) és az úti cél.
+  List<TourMapMarker> _mapMarkers() {
+    final LatLng? origin = _tour.originLatLng;
+    final LatLng? destination = _tour.destinationLatLng;
+    final List<TourMapMarker> markers = <TourMapMarker>[];
+
+    if (origin != null) {
+      markers.add(
+        TourMapMarker(
+          point: origin,
+          label: _tour.originName,
+          type: MapPinType.start,
+        ),
+      );
+
+      final members = _tour.acceptedMembers;
+      for (var i = 0; i < members.length; i++) {
+        markers.add(
+          TourMapMarker(
+            point: _spreadAround(origin, i, members.length),
+            label: members[i].initials,
+          ),
+        );
+      }
+    }
+
+    if (destination != null) {
+      markers.add(
+        TourMapMarker(
+          point: destination,
+          label: _tour.destinationName,
+          type: MapPinType.end,
+        ),
+      );
+    }
+
+    return markers;
+  }
+
+  /// A tagok jelölőinek enyhe széthúzása a kiindulópont körül, hogy ne fedjék
+  /// egymást (az élő helyzet a következő fejlesztési szakaszban kerül ide).
+  LatLng _spreadAround(LatLng point, int index, int total) {
+    if (total <= 1) {
+      return point;
+    }
+
+    final double angle = (2 * math.pi * index) / total;
+    const double radius = 0.006;
+
+    return LatLng(
+      point.latitude + radius * math.cos(angle),
+      point.longitude + radius * math.sin(angle),
+    );
+  }
+
+  /// A térkép: valódi Mapbox térkép, ha a túrához van koordináta; különben a
+  /// korábbi placeholder (pl. régebbi, koordináta nélküli túráknál).
+  Widget _buildMap() {
+    if (!_tour.hasCoordinates) {
+      return MapPlaceholder(
+        showRoute: true,
+        pins: _fallbackPins,
+        caption: 'Élő konvoj – ${_tour.acceptedCount} motoros a térképen',
+      );
+    }
+
+    return MapboxMapView(
+      markers: _mapMarkers(),
+      route: _route?.points ?? const <LatLng>[],
+      caption: 'Élő konvoj – ${_tour.acceptedCount} motoros a térképen',
+      fitPadding: const EdgeInsets.fromLTRB(40, 140, 40, 180),
+    );
+  }
+
+  /// A tartalék (placeholder) térkép jelölői: indulás, az elfogadott
+  /// résztvevők (az útvonal belső pontjain, körbeérve) és az úti cél.
+  List<MapPin> get _fallbackPins {
     final points = MapPlaceholder.routePoints;
     final members = _tour.acceptedMembers;
     final pins = <MapPin>[
@@ -94,13 +219,7 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
       // az alsó sáv pedig a túra állapotát mutatja.
       body: Stack(
         children: [
-          Positioned.fill(
-            child: MapPlaceholder(
-              showRoute: true,
-              pins: _pins,
-              caption: 'Élő konvoj – ${_tour.acceptedCount} motoros a térképen',
-            ),
-          ),
+          Positioned.fill(child: _buildMap()),
           Positioned(
             top: 0,
             left: 0,
@@ -477,9 +596,9 @@ class _RouteSummaryCard extends StatelessWidget {
               runSpacing: 6,
               children: [
                 if (tour.distanceM != null)
-                  InfoChip(_formatDistance(tour.distanceM!)),
+                  InfoChip(formatDistance(tour.distanceM!)),
                 if (tour.durationS != null)
-                  InfoChip(_formatDuration(tour.durationS!)),
+                  InfoChip(formatDuration(tour.durationS!)),
                 InfoChip('${tour.acceptedCount} motoros'),
               ],
             ),
@@ -553,29 +672,4 @@ class _QuickButton extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Távolság olvasható formában (pl. `165 km`, `850 m`).
-String _formatDistance(int meters) {
-  if (meters < 1000) {
-    return '$meters m';
-  }
-
-  final km = meters / 1000;
-  return '${km.toStringAsFixed(km >= 100 ? 0 : 1)} km';
-}
-
-/// Menetidő olvasható formában (pl. `2 ó 45 perc`, `35 perc`).
-String _formatDuration(int seconds) {
-  final totalMinutes = (seconds / 60).round();
-  final hours = totalMinutes ~/ 60;
-  final minutes = totalMinutes % 60;
-
-  if (hours == 0) {
-    return '$minutes perc';
-  }
-  if (minutes == 0) {
-    return '$hours ó';
-  }
-  return '$hours ó $minutes perc';
 }

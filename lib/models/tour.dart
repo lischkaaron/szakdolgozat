@@ -1,3 +1,5 @@
+import 'package:latlong2/latlong.dart';
+
 import 'initials.dart';
 
 /// Egy túra résztvevője a backend `Tour` válaszának `members` listájából.
@@ -59,6 +61,10 @@ class BikeTour {
     this.memberCount = 0,
     this.myRole,
     this.myStatus,
+    this.originLat,
+    this.originLng,
+    this.destinationLat,
+    this.destinationLng,
     this.distanceM,
     this.durationS,
     this.scheduledAt,
@@ -83,6 +89,10 @@ class BikeTour {
       memberCount: json['memberCount'] as int? ?? parsedMembers.length,
       myRole: json['myRole'] as String?,
       myStatus: json['myStatus'] as String?,
+      originLat: (json['originLat'] as num?)?.toDouble(),
+      originLng: (json['originLng'] as num?)?.toDouble(),
+      destinationLat: (json['destinationLat'] as num?)?.toDouble(),
+      destinationLng: (json['destinationLng'] as num?)?.toDouble(),
       distanceM: json['distanceM'] as int?,
       durationS: json['durationS'] as int?,
       scheduledAt: DateTime.tryParse(json['scheduledAt'] as String? ?? ''),
@@ -105,11 +115,36 @@ class BikeTour {
   /// A bejelentkezett felhasználó szerepe (`leader` / `member`) és állapota.
   final String? myRole;
   final String? myStatus;
+
+  /// Az indulás és az úti cél koordinátái (ha a tervező mentette őket).
+  final double? originLat;
+  final double? originLng;
+  final double? destinationLat;
+  final double? destinationLng;
+
   final int? distanceM;
   final int? durationS;
   final DateTime? scheduledAt;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+
+  /// Az indulás koordinátája (ha ismert).
+  LatLng? get originLatLng {
+    final lat = originLat;
+    final lng = originLng;
+    return lat == null || lng == null ? null : LatLng(lat, lng);
+  }
+
+  /// Az úti cél koordinátája (ha ismert).
+  LatLng? get destinationLatLng {
+    final lat = destinationLat;
+    final lng = destinationLng;
+    return lat == null || lng == null ? null : LatLng(lat, lng);
+  }
+
+  /// Van-e mindkét végpont koordinátája (így a térkép valós útvonalat tud
+  /// rajzolni).
+  bool get hasCoordinates => originLatLng != null && destinationLatLng != null;
 
   bool get isLeader => myRole == 'leader';
   bool get isDraft => status == 'draft';
