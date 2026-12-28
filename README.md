@@ -118,9 +118,9 @@ résztvevők számát és a vezetőt. A felső X gombbal a vezető befejezi a t�
 ### Valódi térkép: Mapbox
 
 A térkép a **Mapbox** stílus-csempéit használja (`flutter_map` + Mapbox
-`outdoors-v12` stílus, 512 px-es retina csempék), a helykeresés a **Mapbox
-Geocoding API**, az útvonal pedig a **Mapbox Directions API** (vezetési profil)
-eredménye.
+`outdoors-v12` stílus, `tiles/256/{z}/{x}/{y}@2x` azaz 512 px-es retina
+csempék), a helykeresés a **Mapbox Geocoding API**, az útvonal pedig a **Mapbox
+Directions API** (vezetési profil) eredménye.
 
 **Token beszerzése (ingyenes):**
 

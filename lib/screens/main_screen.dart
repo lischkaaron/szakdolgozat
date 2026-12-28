@@ -161,7 +161,9 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
       markers: _mapMarkers(),
       route: _route?.points ?? const <LatLng>[],
       caption: 'Élő konvoj – ${_tour.acceptedCount} motoros a térképen',
-      fitPadding: const EdgeInsets.fromLTRB(40, 140, 40, 180),
+      // A felső útvonal-kártya (alja ~164 px) fölött maradjon hely a céljelölő
+      // címkéjének (44 px), alul pedig az állapotsávnak és a gyorsgombnak.
+      fitPadding: const EdgeInsets.fromLTRB(40, 230, 40, 210),
     );
   }
 

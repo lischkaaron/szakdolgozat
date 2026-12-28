@@ -31,10 +31,12 @@ class MapConfig {
 
   /// Stílus-csempe URL-sablon a `flutter_map` TileLayeréhez.
   ///
-  /// 512 px-es, retina (`@2x`) csempék: ehhez a `TileLayer`-ben
-  /// `tileDimension: 512` és `zoomOffset: -1` tartozik.
+  /// A Mapbox `tiles/256/...@2x` végpontja 512 px-es (retina) képet ad a
+  /// hagyományos 256-os csempe-rácson, ezért a `TileLayer` alapértelmezett
+  /// `tileDimension: 256` beállításával kell használni (nem kell sem
+  /// `tileDimension: 512`, sem `zoomOffset`).
   static String get tileUrlTemplate =>
-      'https://api.mapbox.com/styles/v1/$styleId/tiles/512/{z}/{x}/{y}@2x'
+      'https://api.mapbox.com/styles/v1/$styleId/tiles/256/{z}/{x}/{y}@2x'
       '?access_token=$accessToken';
 
   /// Alapértelmezett térképnézet, ha még nincs útvonal (Magyarország).

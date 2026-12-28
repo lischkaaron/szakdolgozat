@@ -174,8 +174,6 @@ class _MapboxMapViewState extends State<MapboxMapView> {
             children: [
               TileLayer(
                 urlTemplate: MapConfig.tileUrlTemplate,
-                tileDimension: 512,
-                zoomOffset: -1,
                 userAgentPackageName: 'com.example.moto_konvoj',
               ),
               if (widget.route.length > 1)

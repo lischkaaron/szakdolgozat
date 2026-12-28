@@ -17,7 +17,7 @@ void main() {
         final String url = MapConfig.tileUrlTemplate;
 
         expect(url, contains(MapConfig.styleId));
-        expect(url, contains('/tiles/512/{z}/{x}/{y}@2x'));
+        expect(url, contains('/tiles/256/{z}/{x}/{y}@2x'));
         expect(url, contains('access_token='));
       },
     );
