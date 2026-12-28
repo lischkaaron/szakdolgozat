@@ -1,9 +1,12 @@
 // Élő backend elleni füstteszt: a Flutter kliens API rétegét hívja meg.
 // Lefedi a regisztrációt, a profilkezelést, a barátkéréseket, a csoportokat
 // és a túrákat (létrehozás, státuszléptetés, meghívás, törlés).
-// Futtatás: dart run tool/api_smoke_test.dart
+//
+// Futtatás (helyi backend):  dart run tool/api_smoke_test.dart
+// Távoli backend ellen:      $env:API_BASE_URL='https://<backend-cim>/api'; dart run tool/api_smoke_test.dart
 // ignore_for_file: avoid_print
 
+import 'dart:io';
 import 'dart:math';
 
 import 'package:moto_konvoj/services/api_client.dart';
@@ -13,7 +16,11 @@ import 'package:moto_konvoj/services/http_auth_api.dart';
 import 'package:moto_konvoj/services/tours_service.dart';
 
 Future<void> main() async {
-  final client = ApiClient(baseUrl: 'http://localhost:3000/api');
+  final String baseUrl =
+      Platform.environment['API_BASE_URL'] ?? 'http://localhost:3000/api';
+  print('backend: $baseUrl');
+
+  final client = ApiClient(baseUrl: baseUrl);
   final api = HttpAuthApi(client);
   final friendsService = FriendsService(client);
   final groupsService = GroupsService(client);

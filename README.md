@@ -85,19 +85,23 @@ ugyanezen a porton megy). A HTTPS-t a szolgáltató vagy a Caddy adja.
    de az első kérésre azonnal felébred. (Alternatíva: **Supabase**, szintén
    PostGIS-szel; a Render saját Postgres-e is tudja, de az ingyenes példány
    ott 30 nap után lejár.)
-2. **Backend – Render** (<https://render.com>): *New → Web Service* → GitHub
-   repó → **Language: Docker**, **Root Directory: `backend`**,
-   **Dockerfile Path: `Dockerfile`**, Health check path: `/health`,
-   *Docker Command*: `sh -c "npm run migrate && node src/index.js"`.
-   Környezeti változók: `DATABASE_URL` (a Neon címe), `JWT_SECRET` (véletlen,
-   hosszú), `CORS_ORIGIN=*`, `NODE_ENV=production` (a `PORT`-ot a Render adja).
+2. **Backend – Render** (<https://render.com>): a repóban van egy **`render.yaml`**
+   blueprint, ezért *New → Blueprint* → a GitHub repó kiválasztása → a
+   létrehozáskor csak a `DATABASE_URL`-t kell megadni (a Neon címe); a
+   `JWT_SECRET`-et a Render generálja, a `CORS_ORIGIN=*` és a `NODE_ENV` a
+   fájlban van, a régió Frankfurt. A blueprint Dockerrel épít a `backend/`
+   mappából, a health check a `/health`, a migrációk pedig az image
+   entrypointjával (`docker-entrypoint.sh`) automatikusan lefutnak.
+   - *(Kézi beállítás blueprint nélkül: New → Web Service → Language: Docker,
+     Root Directory: `backend`, Health check path: `/health`, env változók:
+     `DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGIN=*`, `NODE_ENV=production`.)*
    - Ingyenes csomagon a szolgáltatás 15 perc forgalom nélkül elalszik, az első
      kérés ~30-50 mp (a Socket.io ilyenkor újracsatlakozik); fizetős csomaggal
      vagy pingeléssel (UptimeRobot, cron-job.org) kerülhető el.
    - **Fly.io** ugyanígy működik a `backend/Dockerfile`-lal:
      `fly launch --no-deploy` → `fly secrets set DATABASE_URL=… JWT_SECRET=…`
-     → `fly deploy` (a `release_command = "npm run migrate"` futtatja a
-     migrációkat; `min_machines_running = 1` esetén nincs hideg indulás).
+     → `fly deploy` (`min_machines_running = 1` esetén nincs hideg indulás; a
+     migrációkat az entrypoint futtatja).
 
 ### B) Egy VPS-en minden (legstabilabb, ~4-6 €/hó)
 
@@ -293,6 +297,11 @@ flutter analyze
 flutter test
 
 # Élő backend elleni füstteszt (a backend fusson közben):
+dart run tool/api_smoke_test.dart
+dart run tool/realtime_smoke_test.dart
+
+# Távoli (kitelepített) backend ellen ugyanezek:
+$env:API_BASE_URL = 'https://<backend-cim>/api'
 dart run tool/api_smoke_test.dart
 ```
 

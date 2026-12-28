@@ -1,9 +1,12 @@
 // Élő backend elleni valós idejű füstteszt: a Flutter kliens service-eivel
 // ellenőrzi a Socket.io kézbesítést és a pozíció-végpontokat.
-// Futtatás: dart run tool/realtime_smoke_test.dart  (a backend fusson közben)
+//
+// Futtatás (helyi backend):  dart run tool/realtime_smoke_test.dart
+// Távoli backend ellen:      $env:API_BASE_URL='https://<backend-cim>/api'; dart run tool/realtime_smoke_test.dart
 // ignore_for_file: avoid_print
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:moto_konvoj/models/member_position.dart';
 import 'package:moto_konvoj/services/api_client.dart';
@@ -13,18 +16,20 @@ import 'package:moto_konvoj/services/tour_realtime.dart';
 import 'package:moto_konvoj/services/tours_service.dart';
 
 Future<void> main() async {
-  // Anna (a túra vezetője) és Pista (elfogadott résztvevő) kliense.
-  final annaClient = ApiClient(baseUrl: 'http://localhost:3000/api');
-  final pistaClient = ApiClient(baseUrl: 'http://localhost:3000/api');
+  final String baseUrl =
+      Platform.environment['API_BASE_URL'] ?? 'http://localhost:3000/api';
+  print('backend: $baseUrl');
 
-  final annaSession = await HttpAuthApi(
-    annaClient,
-  ).login(email: 'anna@example.com', password: 'titkosJelszo123');
+  // Anna (a túra vezetője) és Pista (elfogadott résztvevő) kliense.
+  final annaClient = ApiClient(baseUrl: baseUrl);
+  final pistaClient = ApiClient(baseUrl: baseUrl);
+
+  final annaSession = await HttpAuthApi(annaClient)
+      .login(email: 'anna@example.com', password: 'titkosJelszo123');
   annaClient.setToken(annaSession.token);
 
-  final pistaSession = await HttpAuthApi(
-    pistaClient,
-  ).login(email: 'pista@example.com', password: 'titkosJelszo123');
+  final pistaSession = await HttpAuthApi(pistaClient)
+      .login(email: 'pista@example.com', password: 'titkosJelszo123');
   pistaClient.setToken(pistaSession.token);
 
   final tours = await ToursService(annaClient).fetchTours();
@@ -51,13 +56,9 @@ Future<void> main() async {
   await Future<void>.delayed(const Duration(seconds: 2));
 
   // Pista elküldi a pozícióját: a szervernek azonnal tovább kell küldenie.
-  await PositionsService(pistaClient).sendPosition(
-    tour.id,
-    lat: 46.71,
-    lng: 21.11,
-    speedMps: 8.5,
-    heading: 90,
-  );
+  await PositionsService(
+    pistaClient,
+  ).sendPosition(tour.id, lat: 46.71, lng: 21.11, speedMps: 8.5, heading: 90);
   print('Pista pozíció elküldve (POST /api/tours/:id/positions)');
 
   final MemberPosition update = await received.future.timeout(

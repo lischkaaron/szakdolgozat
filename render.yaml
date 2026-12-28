@@ -1,0 +1,25 @@
+# Render Blueprint – a Motoros Konvoj backend kitelepítése egy kattintással.
+#
+# Használat: Render Dashboard -> New -> Blueprint -> válaszd ki ezt a repót.
+# A létrehozáskor a DATABASE_URL értékét kell megadni (a Neon connection
+# stringje, `?sslmode=require` végű), a JWT_SECRET-et a Render generálja.
+# Az adatbázis Neon-on van (külön szolgáltatás), ezért itt nem szerepel.
+#
+# Az image entrypointja indulás előtt lefuttatja a migrációkat.
+services:
+  - type: web
+    name: moto-konvoj-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    rootDir: backend
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        value: "*"

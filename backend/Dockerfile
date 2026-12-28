@@ -15,10 +15,13 @@ RUN npm ci --omit=dev
 COPY src ./src
 COPY migrations ./migrations
 COPY openapi.yaml ./
+COPY docker-entrypoint.sh ./
 
 # Nem root felhasználóval fut (a node:alpine image-ben van "node" user).
 USER node
 
 EXPOSE 3000
 
-CMD ["node", "src/index.js"]
+# Az entrypoint indulás előtt lefuttatja a migrációkat (idempotens), majd
+# elindítja az API-t (RUN_MIGRATIONS=false esetén migráció nélkül).
+CMD ["sh", "docker-entrypoint.sh"]

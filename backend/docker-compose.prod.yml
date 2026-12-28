@@ -40,8 +40,8 @@ services:
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
       BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-10}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
-    # Indulás előtt lefuttatja a migrációkat (idempotens), majd indítja az API-t.
-    command: sh -c "npm run migrate && node src/index.js"
+    # Az image entrypointja indulás előtt lefuttatja a migrációkat, majd indítja
+    # az API-t (lásd: docker-entrypoint.sh).
     expose:
       - "3000"
 

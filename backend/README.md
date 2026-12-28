@@ -54,16 +54,18 @@ Bob tag).
 
 - **Docker image:** `docker build -t moto-konvoj-api .` – a `Dockerfile`
   (Node 20 alpine, csak a production függőségek) a `src/`, `migrations/` és
-  `openapi.yaml` fájlokat tartalmazza; `USER node`-ként fut.
+  `openapi.yaml` fájlokat tartalmazza; `USER node`-ként fut. Az
+  `docker-entrypoint.sh` indulás előtt lefuttatja a migrációkat
+  (`RUN_MIGRATIONS=false` esetén kihagyja), majd elindítja az API-t.
 - **Egy VPS-en minden (PostGIS + API + HTTPS):**
   `docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build`
   (a `.env.prod`-t a `.env.prod.example` alapján kell kitölteni; a Caddy a
-  `DOMAIN`-re automatikusan kér tanúsítványt, a migrációk indulás előtt
-  lefutnak).
+  `DOMAIN`-re automatikusan kér tanúsítványt).
 - **Felhős szolgáltatók (Render, Fly.io) + felhős Postgres (Neon/Supabase):**
   a `DATABASE_URL`-ben `?sslmode=require` kell – a `src/db/pool.js` ekkor SSL-en
-  kapcsolódik. A részletes lépések a gyökér `README.md` „Kitelepítés” című
-  szakaszában vannak.
+  kapcsolódik. A gyökérben lévő `render.yaml` blueprinttel a Renderen egy
+  kattintással kitelepíthető; a részletes lépések a gyökér `README.md`
+  „Kitelepítés” című szakaszában vannak.
 
 ## Végpontok
 
