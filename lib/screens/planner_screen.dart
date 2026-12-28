@@ -61,6 +61,9 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
   // --- Mapbox: helykeresés, útvonal, aktuális helyzet ----------------------
   final MapboxService _mapbox = MapboxService();
 
+  /// A térkép kamerájának vezérlése („saját helyzetre” gomb).
+  final MapboxMapViewController _mapboxController = MapboxMapViewController();
+
   Timer? _searchDebounce;
   List<PlaceSuggestion> _suggestions = const <PlaceSuggestion>[];
   bool _searching = false;
@@ -96,6 +99,25 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
     super.initState();
     _destinationFocus.addListener(_handleDestinationFocusChange);
     _loadInvitees();
+    _loadCurrentPosition();
+  }
+
+  /// Az aktuális helyzet lekérése a térkép „saját helyzet” jelölőjéhez.
+  ///
+  /// Csendes: ha nincs engedély vagy helymeghatározás, nem zavaró üzenetet ad,
+  /// csak nem jelenik meg a jelölő (a „saját helyzet” gombnál lehet újra kérni).
+  Future<void> _loadCurrentPosition() async {
+    if (!MapConfig.isConfigured || _currentPosition != null) {
+      return;
+    }
+
+    final LatLng? position = await _locate(silent: true);
+
+    if (!mounted || position == null) {
+      return;
+    }
+
+    setState(() => _currentPosition = position);
   }
 
   /// Barátok és csoportok betöltése a "RÉSZTVEVŐK MEGHÍVÁSA" kártyához.
@@ -320,50 +342,21 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
     }
   }
 
-  /// A térképre kattintva az a pont lesz az úti cél (fordított geokódolással
-  /// kapja meg a hely nevét) – nem kell beírni a keresőbe.
-  Future<void> _onMapTap(LatLng point) async {
-    if (!MapConfig.isConfigured) {
-      _showMessage(context, 'A térképi választáshoz Mapbox token kell.');
-      return;
-    }
+  /// A térkép rárepítése a jelenlegi helyzetre (a jobb alsó gomb).
+  Future<void> _recenterOnMe() async {
+    LatLng? position = _currentPosition;
 
-    if (_searching) {
-      return;
-    }
+    if (position == null) {
+      position = await _locate();
 
-    _destinationFocus.unfocus();
-    setState(() => _searching = true);
-
-    try {
-      final PlaceSuggestion? place = await _mapbox.reverseGeocode(point);
-
-      if (!mounted) {
+      if (!mounted || position == null) {
         return;
       }
 
-      setState(() => _searching = false);
-
-      if (place == null) {
-        _showMessage(context, 'Ehhez a helyhez nem található név.');
-        return;
-      }
-
-      _selectDestination(
-        _Suggestion(
-          name: place.name,
-          subtitle: place.address,
-          coordinates: place.coordinates,
-        ),
-      );
-    } on ApiException catch (error) {
-      if (!mounted) {
-        return;
-      }
-
-      setState(() => _searching = false);
-      _showMessage(context, error.message);
+      setState(() => _currentPosition = position);
     }
+
+    _mapboxController.moveTo(position, zoom: 15);
   }
 
   /// A 0. lépés lezárása: az indulás és az úti cél koordinátáinak
@@ -453,10 +446,13 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
   }
 
   /// Az aktuális helyzet lekérése a geolocator csomaggal (engedélykéréssel).
-  Future<LatLng?> _locate() async {
+  ///
+  /// [silent] esetén nem mutat hibaüzenetet (pl. a térkép jelölőjéhez induló
+  /// csendes lekérésnél).
+  Future<LatLng?> _locate({bool silent = false}) async {
     try {
       if (!await Geolocator.isLocationServiceEnabled()) {
-        if (mounted) {
+        if (mounted && !silent) {
           _showMessage(
             context,
             'A helymeghatározás ki van kapcsolva – add meg az indulási helyet.',
@@ -473,7 +469,7 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
 
       if (permission == LocationPermission.denied ||
           permission == LocationPermission.deniedForever) {
-        if (mounted) {
+        if (mounted && !silent) {
           _showMessage(
             context,
             'Nincs helymeghatározási engedély – add meg az indulási helyet.',
@@ -754,20 +750,32 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
         children: [
           Positioned.fill(
             child: MapboxMapView(
-              markers: _destinationPoint == null
-                  ? const <TourMapMarker>[]
-                  : <TourMapMarker>[
-                      TourMapMarker(
-                        point: _destinationPoint!,
-                        label: _destination ?? '',
-                        type: MapPinType.end,
-                      ),
-                    ],
+              controller: _mapboxController,
+              markers: <TourMapMarker>[
+                if (_destinationPoint != null)
+                  TourMapMarker(
+                    point: _destinationPoint!,
+                    label: _destination ?? '',
+                    type: MapPinType.end,
+                  ),
+                if (_currentPosition != null)
+                  TourMapMarker(
+                    point: _currentPosition!,
+                    label: 'Saját helyzet',
+                    isSelf: true,
+                  ),
+              ],
               caption: 'Keresd meg a térképen, hová szeretnél menni',
               fitPadding: const EdgeInsets.fromLTRB(48, 130, 48, 240),
-              onTap: _onMapTap,
             ),
           ),
+          // „Saját helyzet” gomb: a térkép rárepül a jelenlegi pozícióra.
+          if (_destination == null)
+            Positioned(
+              right: 16,
+              bottom: 16,
+              child: SafeArea(top: false, child: _buildRecenterButton()),
+            ),
           Align(
             alignment: Alignment.bottomCenter,
             child: SafeArea(
@@ -806,6 +814,24 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  // Jobb alsó gomb: a térkép rárepül a jelenlegi helyzetre.
+  Widget _buildRecenterButton() {
+    return Material(
+      color: Colors.white,
+      elevation: 4,
+      shape: const CircleBorder(),
+      child: IconButton(
+        key: const Key('plannerRecenterButton'),
+        tooltip: 'Saját helyzetre',
+        iconSize: 26,
+        padding: const EdgeInsets.all(12),
+        color: Colors.black87,
+        onPressed: _recenterOnMe,
+        icon: const Icon(Icons.my_location_rounded),
       ),
     );
   }

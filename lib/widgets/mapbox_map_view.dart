@@ -48,7 +48,9 @@ class MapboxMapView extends StatefulWidget {
     this.followTarget,
     this.followZoom = 15,
     this.rotation,
-    this.onTap,
+    this.controller,
+    this.autoFit = true,
+    this.onUserInteraction,
   });
 
   /// A térképen megjelenő jelölők.
@@ -86,13 +88,19 @@ class MapboxMapView extends StatefulWidget {
 
   /// A térkép elforgatása fokban (pl. navigációban a telefon iránya szerint).
   ///
-  /// Ha `null`, a térkép észak felé áll; ha meg van adva, a kamera erre a
-  /// szögre fordul (a térkép a felhasználó által kézzel is forgatható).
+  /// Ha `null`, a térkép a saját (kézi) állásán marad; ha meg van adva, a
+  /// kamera erre a szögre fordul.
   final double? rotation;
 
-  /// A térképre kattintás: a kattintott pont koordinátájával hívódik
-  /// (pl. úti cél kiválasztása a tervezőben).
-  final ValueChanged<LatLng>? onTap;
+  /// A kamera programozott vezérlése (pl. „saját helyzet” gomb).
+  final MapboxMapViewController? controller;
+
+  /// Igaz: a térkép a tartalomhoz igazítja a kamerát (jelölők, útvonal).
+  /// Szabad nézetben (a felhasználó elmozgatta a térképet) hamis.
+  final bool autoFit;
+
+  /// A felhasználó kézzel mozgatta/forgatta a térképet (nem a program).
+  final VoidCallback? onUserInteraction;
 
   @override
   State<MapboxMapView> createState() => _MapboxMapViewState();
@@ -103,11 +111,33 @@ class _MapboxMapViewState extends State<MapboxMapView> {
   bool _mapReady = false;
 
   @override
+  void initState() {
+    super.initState();
+    widget.controller?._attach(this);
+  }
+
+  @override
+  void dispose() {
+    widget.controller?._detach(this);
+    super.dispose();
+  }
+
+  /// A kamera mozgatása adott pontra és nagyításra (a vezérlőn át hívva).
+  void _moveTo(LatLng point, double zoom) {
+    if (!_mapReady || !mounted) {
+      return;
+    }
+
+    _controller.move(point, zoom);
+  }
+
+  @override
   void didUpdateWidget(covariant MapboxMapView oldWidget) {
     super.didUpdateWidget(oldWidget);
 
     // A térkép forgatása (navigációban a telefon iránya szerint).
-    if ((widget.rotation ?? 0) != (oldWidget.rotation ?? 0)) {
+    // Ha a rotation null (szabad nézet), nem nyúlunk a térkép állásához.
+    if (widget.rotation != null && widget.rotation != oldWidget.rotation) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _applyRotation());
     }
 
@@ -145,7 +175,11 @@ class _MapboxMapViewState extends State<MapboxMapView> {
       return;
     }
 
-    _controller.rotate(widget.rotation ?? 0);
+    final double? rotation = widget.rotation;
+
+    if (rotation != null) {
+      _controller.rotate(rotation);
+    }
   }
 
   /// Változott-e annyit a tartalom, hogy újra kelljen igazítani a kamerát.
@@ -178,7 +212,10 @@ class _MapboxMapViewState extends State<MapboxMapView> {
   }
 
   void _fitToContent() {
-    if (!_mapReady || !mounted || widget.followTarget != null) {
+    if (!_mapReady ||
+        !mounted ||
+        widget.followTarget != null ||
+        !widget.autoFit) {
       return;
     }
 
@@ -231,8 +268,11 @@ class _MapboxMapViewState extends State<MapboxMapView> {
               interactionOptions: const InteractionOptions(
                 flags: InteractiveFlag.all,
               ),
-              onTap: (TapPosition tapPosition, LatLng point) =>
-                  widget.onTap?.call(point),
+              onMapEvent: (MapEvent event) {
+                if (_isUserCameraGesture(event.source)) {
+                  widget.onUserInteraction?.call();
+                }
+              },
               onMapReady: () {
                 _mapReady = true;
 
@@ -598,4 +638,50 @@ class _GridPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _GridPainter oldDelegate) => false;
+}
+
+/// Igaz, ha a térkép-eseményt a felhasználó kézi mozdulata okozta
+/// (mozgatás, csípés, forgatás, dupla koppintásos nagyítás, görgő).
+bool _isUserCameraGesture(MapEventSource source) {
+  switch (source) {
+    case MapEventSource.dragStart:
+    case MapEventSource.onDrag:
+    case MapEventSource.dragEnd:
+    case MapEventSource.multiFingerGestureStart:
+    case MapEventSource.onMultiFinger:
+    case MapEventSource.multiFingerEnd:
+    case MapEventSource.doubleTap:
+    case MapEventSource.doubleTapHold:
+    case MapEventSource.flingAnimationController:
+    case MapEventSource.doubleTapZoomAnimationController:
+    case MapEventSource.scrollWheel:
+    case MapEventSource.cursorKeyboardRotation:
+    case MapEventSource.keyboard:
+      return true;
+    default:
+      return false;
+  }
+}
+
+/// A [MapboxMapView] kamerájának programozott vezérlése.
+///
+/// A térképen kívüli gombok (pl. „saját helyzetre középre állítás”) ezzel
+/// kérhetik a kamera mozgatását.
+class MapboxMapViewController {
+  _MapboxMapViewState? _state;
+
+  void _attach(_MapboxMapViewState state) {
+    _state = state;
+  }
+
+  void _detach(_MapboxMapViewState state) {
+    if (_state == state) {
+      _state = null;
+    }
+  }
+
+  /// A kamera mozgatása adott pontra és nagyításra.
+  void moveTo(LatLng point, {double zoom = MapConfig.placeZoom}) {
+    _state?._moveTo(point, zoom);
+  }
 }

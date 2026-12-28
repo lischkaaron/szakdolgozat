@@ -66,6 +66,11 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
   /// A navigációs állapot: hátralévő táv/idő és a következő manőver.
   NavigationProgress? _progress;
 
+  /// Követi-e a kamera a saját pozíciót a telefon irányával (navigációs nézet).
+  /// Ha a felhasználó kézzel mozgatja/forgatja a térképet, kikapcsol, és a
+  /// jobb alsó gombbal lehet visszaállítani.
+  bool _followMode = true;
+
   /// Valós idejű kapcsolat a túrához (Socket.io) és a tagok legutóbbi pozíciói.
   TourRealtime? _realtime;
   StreamSubscription<MemberPosition>? _positionUpdates;
@@ -131,12 +136,36 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
 
     _compassHeading = heading;
 
+    // Szabad nézetben (kézi mozgatás után) nem forgatjuk a térképet.
+    if (!_followMode) {
+      return;
+    }
+
     // Apró ingadozásnál nem kell újrarajzolni a térképet.
     if ((heading - _myHeading).abs() < 1) {
       return;
     }
 
     setState(() => _myHeading = heading);
+  }
+
+  /// A felhasználó kézzel mozgatta/forgatta a térképet: szabad nézet.
+  void _onMapGesture() {
+    if (!_followMode) {
+      return;
+    }
+
+    setState(() => _followMode = false);
+  }
+
+  /// Jobb alsó gomb: a kamera visszaáll a saját helyzetre, a telefon
+  /// irányába (előre) fordítva – mint a Google Maps „saját helyzet” gombja.
+  void _recenterOnMap() {
+    setState(() => _followMode = true);
+
+    if (_myPosition == null) {
+      _startPositionTracking();
+    }
   }
 
   /// Valós idejű kapcsolat: belépünk a túra szobájába (Socket.io), lekérjük a
@@ -420,13 +449,36 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
       markers: _mapMarkers(),
       route: _route?.points ?? const <LatLng>[],
       // Élő helyzetnél a kamera a saját pozíciót követi, GPS-nagyítással.
-      followTarget: _myPosition,
+      followTarget: _followMode ? _myPosition : null,
       followZoom: 16,
       // A térkép a telefon irányába fordul (a nyíl mindig előre mutat rajta).
-      rotation: _myPosition == null ? null : -_myHeading,
-      // A felső sáv és az alsó blokk alól szabadon maradjon a térkép.
-      fitPadding: const EdgeInsets.fromLTRB(40, 230, 40, 240),
-      attributionBottom: 200,
+      // Szabad nézetben (kézi mozgatás után) nem nyúlunk a kamerához.
+      rotation: _followMode && _myPosition != null ? -_myHeading : null,
+      autoFit: _followMode,
+      onUserInteraction: _onMapGesture,
+      // A felső sáv, az alsó blokk és a „saját helyzet” gomb alól maradjon
+      // szabadon a térkép.
+      fitPadding: const EdgeInsets.fromLTRB(40, 230, 40, 270),
+      attributionBottom: 290,
+    );
+  }
+
+  // Jobb alsó gomb a gyorsgombok fölött: a kamerát középre és a telefon
+  // irányába (előre) állítja – visszafókuszál a saját helyzetre.
+  Widget _buildRecenterMapButton() {
+    return Material(
+      color: Colors.white,
+      elevation: 4,
+      shape: const CircleBorder(),
+      child: IconButton(
+        key: const Key('tourRecenterButton'),
+        tooltip: 'Saját helyzetre',
+        iconSize: 26,
+        padding: const EdgeInsets.all(12),
+        color: _followMode ? Colors.black87 : Colors.amber.shade900,
+        onPressed: _recenterOnMap,
+        icon: const Icon(Icons.my_location_rounded),
+      ),
     );
   }
 
@@ -499,7 +551,21 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
           ),
           Align(
             alignment: Alignment.bottomCenter,
-            child: SafeArea(top: false, child: _buildBottomPanel(context)),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // „Saját helyzetre” gomb a gyorsgombok fölött, jobbra.
+                Padding(
+                  padding: const EdgeInsets.only(right: 16, bottom: 12),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: _buildRecenterMapButton(),
+                  ),
+                ),
+                _buildBottomPanel(context),
+              ],
+            ),
           ),
         ],
       ),
@@ -526,7 +592,6 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
   Widget _buildBottomPanel(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
@@ -538,67 +603,75 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
           ),
         ],
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
+      // A fehér sáv a képernyő aljáig ér (a rendszer navigációs sávjának
+      // területét is kitölti), a tartalom a biztonságos részen belül marad.
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                child: _QuickButton(
-                  label: 'LASSÍTÁS',
-                  icon: Icons.arrow_downward_rounded,
-                  color: Colors.orange.shade800,
-                  onPressed: () => _showNotification(
-                    context,
-                    'Jelzés elküldve: Lassítás kérése!',
-                    Colors.orange.shade800,
+              Row(
+                children: [
+                  Expanded(
+                    child: _QuickButton(
+                      label: 'LASSÍTÁS',
+                      icon: Icons.arrow_downward_rounded,
+                      color: Colors.orange.shade800,
+                      onPressed: () => _showNotification(
+                        context,
+                        'Jelzés elküldve: Lassítás kérése!',
+                        Colors.orange.shade800,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _QuickButton(
-                  label: 'GYORSÍTÁS',
-                  icon: Icons.arrow_upward_rounded,
-                  color: Colors.blue.shade700,
-                  onPressed: () => _showNotification(
-                    context,
-                    'Jelzés elküldve: Tempó növelése!',
-                    Colors.blue.shade700,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _QuickButton(
+                      label: 'GYORSÍTÁS',
+                      icon: Icons.arrow_upward_rounded,
+                      color: Colors.blue.shade700,
+                      onPressed: () => _showNotification(
+                        context,
+                        'Jelzés elküldve: Tempó növelése!',
+                        Colors.blue.shade700,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _QuickButton(
-                  label: 'PIHENŐ',
-                  icon: Icons.local_gas_station_rounded,
-                  color: Colors.teal.shade700,
-                  onPressed: () => _showNotification(
-                    context,
-                    'Jelzés elküldve: Megállás / Tankolás!',
-                    Colors.teal.shade700,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _QuickButton(
+                      label: 'PIHENŐ',
+                      icon: Icons.local_gas_station_rounded,
+                      color: Colors.teal.shade700,
+                      onPressed: () => _showNotification(
+                        context,
+                        'Jelzés elküldve: Megállás / Tankolás!',
+                        Colors.teal.shade700,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _QuickButton(
-                  label: 'SOS',
-                  icon: Icons.warning_amber_rounded,
-                  color: Colors.red.shade800,
-                  onPressed: () => _showNotification(
-                    context,
-                    'VÉSZJELZÉS ELKÜLDVE A CSAPATNAK!',
-                    Colors.red.shade900,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _QuickButton(
+                      label: 'SOS',
+                      icon: Icons.warning_amber_rounded,
+                      color: Colors.red.shade800,
+                      onPressed: () => _showNotification(
+                        context,
+                        'VÉSZJELZÉS ELKÜLDVE A CSAPATNAK!',
+                        Colors.red.shade900,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
+              const SizedBox(height: 12),
+              _buildInfoRow(context),
             ],
           ),
-          const SizedBox(height: 12),
-          _buildInfoRow(context),
-        ],
+        ),
       ),
     );
   }

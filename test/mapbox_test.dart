@@ -7,6 +7,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:moto_konvoj/config/map_config.dart';
 import 'package:moto_konvoj/models/map_route.dart';
 import 'package:moto_konvoj/services/api_client.dart';
+import 'package:moto_konvoj/services/heading_service.dart';
 import 'package:moto_konvoj/services/mapbox_service.dart';
 import 'package:moto_konvoj/utils/format.dart';
 import 'package:moto_konvoj/utils/route_progress.dart';
@@ -180,48 +181,6 @@ void main() {
         ),
       );
     });
-    test(
-      'a fordított geokódolás a kattintott pont nevét adja vissza',
-      () async {
-        late Uri requested;
-        final client = MockClient((http.Request request) async {
-          requested = request.url;
-          return http.Response(
-            jsonEncode(<String, dynamic>{
-              'features': <Map<String, dynamic>>[
-                <String, dynamic>{
-                  'text': 'Békéscsaba',
-                  'place_name': 'Békéscsaba, Békés vármegye, Magyarország',
-                  'center': <double>[21.09, 46.68],
-                },
-              ],
-            }),
-            200,
-            headers: <String, String>{
-              'content-type': 'application/json; charset=utf-8',
-            },
-          );
-        });
-
-        final service = MapboxService(
-          httpClient: client,
-          accessToken: 'pk.test',
-        );
-        final place = await service.reverseGeocode(const LatLng(46.68, 21.09));
-
-        expect(requested.path, contains('/geocoding/v5/mapbox.places/21.09'));
-        expect(requested.path, contains('46.68.json'));
-        expect(requested.queryParameters['limit'], '1');
-
-        expect(place, isNotNull);
-        expect(place!.name, 'Békéscsaba');
-        expect(place.address, 'Békéscsaba, Békés vármegye, Magyarország');
-        // A kattintás pontos helye marad az úti cél.
-        expect(place.coordinates.latitude, 46.68);
-        expect(place.coordinates.longitude, 21.09);
-      },
-    );
-
     test('a Directions válaszból a manőver-lépések is bekerülnek', () async {
       late Uri requested;
       final client = MockClient((http.Request request) async {
@@ -306,6 +265,19 @@ void main() {
       expect(route.steps[2].direction, ManeuverDirection.arrive);
       expect(route.steps[2].startDistanceM, 20000);
       expect(route.steps[2].instruction, 'Megérkezel az úti célhoz');
+    });
+  });
+
+  group('HeadingService', () {
+    test('a negatív irányszögeket is 0..360 közé normalizálja', () {
+      // Az Android getOrientation -180..180 fokot ad (nyugat felé negatív).
+      expect(HeadingService.normalize(-90), 270);
+      expect(HeadingService.normalize(-180), 180);
+      expect(HeadingService.normalize(-10), 350);
+      expect(HeadingService.normalize(73.5), 73.5);
+      expect(HeadingService.normalize(370), 10);
+      expect(HeadingService.normalize(0), 0);
+      expect(HeadingService.normalize(-360), 0);
     });
   });
 
