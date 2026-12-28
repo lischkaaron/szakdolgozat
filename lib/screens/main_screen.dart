@@ -253,11 +253,12 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
       context: context,
       builder: (BuildContext dialogContext) {
         return AlertDialog(
-          title: Text(isLeader ? 'Túra befejezése' : 'Kilépés a túrából'),
+          title: Text(isLeader ? 'Túra befejezése' : 'Kilépés a nézetből'),
           content: Text(
             isLeader
                 ? 'Biztosan be akarod fejezni a túrát?'
-                : 'A túra a vezetőnél tovább fut. Kilépsz a túra nézetből?',
+                : 'A túra a vezetőnél tovább fut, a részvételed megmarad. '
+                      'Kilépsz a túra nézetéből?',
           ),
           actions: [
             TextButton(
@@ -268,7 +269,7 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
               style: TextButton.styleFrom(foregroundColor: Colors.red.shade800),
               onPressed: () => Navigator.of(dialogContext).pop(true),
               child: Text(
-                isLeader ? 'TÚRA BEFEJEZÉSE' : 'KILÉPÉS',
+                isLeader ? 'TÚRA BEFEJEZÉSE' : 'KILÉPÉS A NÉZETBŐL',
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),

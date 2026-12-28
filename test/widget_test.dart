@@ -693,11 +693,14 @@ void main() {
     await tester.tap(find.byTooltip('Kilépés a túra nézetből'));
     await tester.pumpAndSettle();
     expect(
-      find.text('A túra a vezetőnél tovább fut. Kilépsz a túra nézetből?'),
+      find.text(
+        'A túra a vezetőnél tovább fut, a részvételed megmarad. '
+        'Kilépsz a túra nézetéből?',
+      ),
       findsOneWidget,
     );
 
-    await tester.tap(find.text('KILÉPÉS'));
+    await tester.tap(find.text('KILÉPÉS A NÉZETBŐL'));
     await tester.pumpAndSettle();
 
     expect(find.text('Saját túráim (1)'), findsOneWidget);
