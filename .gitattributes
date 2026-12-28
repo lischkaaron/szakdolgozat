@@ -1,0 +1,3 @@
+# A shell scriptek a repóban mindig LF sortöréssel legyenek (a Windows-os
+# checkout se alakítsa át CRLF-re, mert a Docker konténerben /bin/sh fut).
+*.sh text eol=lf
