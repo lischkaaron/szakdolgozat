@@ -1,0 +1,6 @@
+# Caddy reverse proxy: automatikus HTTPS a DOMAIN változóban megadott domainre.
+# A REST API és a Socket.io (WebSocket) is ezen a hoszten megy át.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy api:3000
+}

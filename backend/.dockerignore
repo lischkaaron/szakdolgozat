@@ -1,0 +1,12 @@
+node_modules
+.env
+.env.*
+npm-debug.log*
+.git
+.gitignore
+Dockerfile
+.dockerignore
+docker-compose*.yml
+Caddyfile
+fly.toml
+README.md

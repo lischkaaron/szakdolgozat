@@ -46,9 +46,24 @@ Leállítás: `Ctrl+C` a szervernél, majd `docker compose down` (az adatok megm
 `moto_pgdata` volume-ban; teljes törléshez `docker compose down -v`).
 
 A `npm run seed` bármikor újrafuttatható: nem hoz létre duplikátumokat, a meglévő
-tesztfelhasználók jelszavát/adatait visszaállítja, és biztosítja az Alice–Bobber
+tesztfelhasználók jelszavát/adatait visszaállítja, és biztosítja az Alice–Bob
 barátságot, valamint a „Betyár Riders Klub” demó csoportot (Alice tulajdonos,
-Bobber tag).
+Bob tag).
+
+## Kitelepítés (Docker / felhő)
+
+- **Docker image:** `docker build -t moto-konvoj-api .` – a `Dockerfile`
+  (Node 20 alpine, csak a production függőségek) a `src/`, `migrations/` és
+  `openapi.yaml` fájlokat tartalmazza; `USER node`-ként fut.
+- **Egy VPS-en minden (PostGIS + API + HTTPS):**
+  `docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build`
+  (a `.env.prod`-t a `.env.prod.example` alapján kell kitölteni; a Caddy a
+  `DOMAIN`-re automatikusan kér tanúsítványt, a migrációk indulás előtt
+  lefutnak).
+- **Felhős szolgáltatók (Render, Fly.io) + felhős Postgres (Neon/Supabase):**
+  a `DATABASE_URL`-ben `?sslmode=require` kell – a `src/db/pool.js` ekkor SSL-en
+  kapcsolódik. A részletes lépések a gyökér `README.md` „Kitelepítés” című
+  szakaszában vannak.
 
 ## Végpontok
 

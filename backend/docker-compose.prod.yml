@@ -1,0 +1,67 @@
+# Éles (VPS) üzem: PostGIS adatbázis + backend + Caddy (automatikus HTTPS).
+#
+# Használat a szerveren (a backend/ mappában):
+#   cp .env.prod.example .env.prod     # töltsd ki a jelszavakat / domaint!
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+#
+# A Caddy a DOMAIN változóban megadott domainre automatikusan kér Let's Encrypt
+# tanúsítványt (ehhez a domain A rekordjának a szerver IP-jére kell mutatnia, és
+# a 80/443 portoknak nyitva kell lenniük). A Socket.io ugyanazon a hoszten és
+# porton megy, a Caddy a WebSocket-frissítést is továbbítja.
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    container_name: moto_konvoj_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-moto_konvoj}
+      POSTGRES_USER: ${POSTGRES_USER:-moto}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?A POSTGRES_PASSWORD kötelező}
+    volumes:
+      - moto_pgdata_prod:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-moto} -d ${POSTGRES_DB:-moto_konvoj}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build: .
+    container_name: moto_konvoj_api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-moto}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-moto_konvoj}
+      JWT_SECRET: ${JWT_SECRET:?A JWT_SECRET kötelező}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-10}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+    # Indulás előtt lefuttatja a migrációkat (idempotens), majd indítja az API-t.
+    command: sh -c "npm run migrate && node src/index.js"
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2
+    container_name: moto_konvoj_caddy
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?A DOMAIN kötelező (pl. api.sajatdomain.hu)}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  moto_pgdata_prod:
+  caddy_data:
+  caddy_config:

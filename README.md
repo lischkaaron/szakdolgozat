@@ -65,6 +65,73 @@ SharedPreferences-be mentődik és azonnal érvénybe lép.
 Az alkalmazás indításkor a bejelentkező/regisztráló képernyőt mutatja; a belépés után
 jelenik meg a négytagú alsó navigáció (Tervezés / Túráim / Közösség / Profil).
 
+## Kitelepítés (felhő / VPS) – mindig elérhető backend
+
+A cél, hogy a backend és az adatbázis egy távoli szerveren fusson: az app
+bárhonnan (mobilnetről is) elérhető legyen, ne kelljen a laptopon Docker/Node.
+
+**Amit a backend igényel:** Node 20+, PostgreSQL **PostGIS** kiterjesztéssel (a
+migrációk `postgis`, `citext` és `pgcrypto` kiterjesztéseket használnak), egy
+`DATABASE_URL`, egy erős `JWT_SECRET`, valamint a 3000-es port (a Socket.io
+ugyanezen a porton megy). A HTTPS-t a szolgáltató vagy a Caddy adja.
+
+### A) Felhős adatbázis + felhős backend (leggyorsabb, ingyenesen indulható)
+
+1. **Adatbázis – Neon** (<https://neon.com>): új projekt → connection string
+   (`postgres://…@….neon.tech/neondb?sslmode=require`). A Neon támogatja a
+   `postgis`, `citext`, `pgcrypto` kiterjesztéseket, a migrációk létrehozzák
+   őket. A `?sslmode=require` miatt a kapcsolat SSL-en megy (a
+   `src/db/pool.js` kezeli). Az ingyenes Neon 5 perc tétlenség után „elalszik”,
+   de az első kérésre azonnal felébred. (Alternatíva: **Supabase**, szintén
+   PostGIS-szel; a Render saját Postgres-e is tudja, de az ingyenes példány
+   ott 30 nap után lejár.)
+2. **Backend – Render** (<https://render.com>): *New → Web Service* → GitHub
+   repó → **Language: Docker**, **Root Directory: `backend`**,
+   **Dockerfile Path: `Dockerfile`**, Health check path: `/health`,
+   *Docker Command*: `sh -c "npm run migrate && node src/index.js"`.
+   Környezeti változók: `DATABASE_URL` (a Neon címe), `JWT_SECRET` (véletlen,
+   hosszú), `CORS_ORIGIN=*`, `NODE_ENV=production` (a `PORT`-ot a Render adja).
+   - Ingyenes csomagon a szolgáltatás 15 perc forgalom nélkül elalszik, az első
+     kérés ~30-50 mp (a Socket.io ilyenkor újracsatlakozik); fizetős csomaggal
+     vagy pingeléssel (UptimeRobot, cron-job.org) kerülhető el.
+   - **Fly.io** ugyanígy működik a `backend/Dockerfile`-lal:
+     `fly launch --no-deploy` → `fly secrets set DATABASE_URL=… JWT_SECRET=…`
+     → `fly deploy` (a `release_command = "npm run migrate"` futtatja a
+     migrációkat; `min_machines_running = 1` esetén nincs hideg indulás).
+
+### B) Egy VPS-en minden (legstabilabb, ~4-6 €/hó)
+
+Egy szerveren (Hetzner, DigitalOcean stb.) a `backend/` mappában:
+
+```bash
+cp .env.prod.example .env.prod      # DOMAIN, jelszavak, JWT_SECRET kitöltése
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+```
+
+Ez elindítja a PostGIS adatbázist, a backendet (indulás előtt lefuttatja a
+migrációkat), és a **Caddy** reverse proxyt, ami a `DOMAIN`-re automatikusan
+Let's Encrypt HTTPS-t kér. A domain A rekordjának a szerver IP-jére kell
+mutatnia, a 80/443 portok legyenek nyitva. Nincs hideg indulás; a REST és a
+Socket.io is a `https://<DOMAIN>` címen érhető el.
+
+### Az alkalmazás a távoli backendhez
+
+- Fordítás beégetett címmel:
+  `flutter build apk --release --dart-define=API_BASE_URL=https://<backend-cim>/api --dart-define=MAPBOX_ACCESS_TOKEN=pk...`
+  (a Socket.io címét a kliens ebből számolja: `https://<backend-cim>` → `wss`).
+- Vagy fordítás nélkül: a bejelentkező képernyő alján a **Szerver:** gombbal
+  átállítható a cím (SharedPreferences-be mentődik).
+- A Mapbox public token változatlanul használható. A migrációk után opcionálisan
+  egyszer `npm run seed` futtatható a felhős `DATABASE_URL`-lel (demó
+  felhasználók).
+
+### Ellenőrzés
+
+- `https://<backend-cim>/health` → `{"status":"ok","db":"up",…}`
+- `https://<backend-cim>/api/docs` → Swagger UI
+- Telefonon bejelentkezés, aktív túra megnyitása: a tagok pozíciói Socket.io-n
+  (`wss://`) frissülnek.
+
 ### Közösség: barátok és csoportok
 
 A **Közösség** fül két részre oszlik, és mindkettő a backend valós adataival dolgozik:
