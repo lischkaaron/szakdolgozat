@@ -137,9 +137,12 @@ Directions API** (vezetési profil) eredménye.
 
 - **Tervezés fül, 0. lépés:** a keresősáv a Mapbox Geocoding találatait listázza
   (magyar nyelvű, Magyarországra szűrt találatok, 350 ms késleltetéssel); a
-  kiválasztott úti célra a térkép rárepül. A **Jelenlegi tartózkodási hely**
-  induláshoz a `geolocator` csomag kéri le a GPS-pozíciót (Android/iOS
-  engedélykéréssel), de beírható más indulási hely is (ezt is geocoding oldja fel).
+  kiválasztott úti célra a térkép rárepül. **A térképre kattintva is kijelölhető
+  az úti cél** – a kattintott pont nevét a Mapbox **fordított geokódolás**
+  (`reverseGeocode`) adja meg, így nem kell beírni a keresőbe. A **Jelenlegi
+  tartózkodási hely** induláshoz a `geolocator` csomag kéri le a GPS-pozíciót
+  (Android/iOS engedélykéréssel), de beírható más indulási hely is (ezt is
+  geocoding oldja fel). A térkép kézzel is forgatható (két ujjas mozdulat).
 - **Tervezés fül, 1–2. lépés:** a **Mapbox Directions** által számolt valódi
   útvonal jelenik meg a térképen, távolsággal és menetidővel; ezek a túra
   mentésekor a backendre is bekerülnek (`originLat`, `originLng`,
@@ -161,11 +164,15 @@ jelenik meg:
   Directions (vezetési profil, `steps=true`) adja a vonalat és a manővereket.
   A korábbi, koordináta nélkül mentett túrák továbbra is a placeholder térképen
   látszanak.
-- **Élő helyzet (GPS):** a `geolocator` pozíció-streamje (`distanceFilter: 3 m`)
-  valós időben frissíti a saját pozíciót: a térképen **forgó nyíl** jelzi a
-  haladási irányt, a kamera pedig a pozíciót követi (nagyítás: 15), mint egy
-  navigációban. A résztvevők monogramjai a kiindulópont körül maradnak (az ő
-  helyzetük megosztása a következő fejlesztési szakasz).
+- **Élő helyzet (GPS + iránytű, Google Maps módra):** a `geolocator`
+  pozíció-streamje (`distanceFilter: 3 m`) valós időben frissíti a saját
+  pozíciót, a `flutter_compass` pedig a **telefon irányát** adja. A térkép
+  **a telefon irányába fordul** (a képernyő teteje mindig „előre” van), a saját
+  pozíció **nyila középen, mindig előre mutat**, a kamera pedig követi a
+  pozíciót (nagyítás: 16). Ha nincs iránytű, a GPS haladási iránya marad a
+  forgatás alapja; kézzel is lehet forgatni/panolni, a következő pozíció- vagy
+  irányfrissítés visszaállítja a navigációs nézetet. A résztvevők monogramjai a
+  valódi pozíciójukon jelennek meg (lásd a következő szakaszt).
 - **Felső sáv – következő manőver:** a pozíciót az útvonalra vetítve
   (`lib/utils/route_progress.dart`) számoljuk, melyik a következő manőver, és
   mennyi van még hozzá: pl. `35 m`, `Fordulj jobbra`, `Lenkey utca` ikonnal

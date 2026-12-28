@@ -11,6 +11,7 @@ import '../models/map_route.dart';
 import '../models/member_position.dart';
 import '../models/tour.dart';
 import '../services/api_client.dart';
+import '../services/heading_service.dart';
 import '../services/mapbox_service.dart';
 import '../services/positions_service.dart';
 import '../services/tour_realtime.dart';
@@ -57,6 +58,11 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
   LatLng? _myPosition;
   double _myHeading = 0;
 
+  /// A telefon iránytűje: amerre a készülék néz, arra fordul a térkép.
+  final HeadingService _headingService = HeadingService();
+  StreamSubscription<double>? _headingSub;
+  double? _compassHeading;
+
   /// A navigációs állapot: hátralévő táv/idő és a következő manőver.
   NavigationProgress? _progress;
 
@@ -79,6 +85,7 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
     super.initState();
     _loadRoute();
     _startPositionTracking();
+    _startCompass();
     _startRealtime();
   }
 
@@ -86,9 +93,50 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
   void dispose() {
     _positionUpdates?.cancel();
     _realtime?.dispose();
+    _headingSub?.cancel();
     _positionSub?.cancel();
     _mapbox.close();
     super.dispose();
+  }
+
+  /// A telefon iránytűjének figyelése: amerre a készülék néz, arra fordul a
+  /// térkép (a saját pozíció nyila közben mindig előre mutat).
+  ///
+  /// Csak beállított Mapbox tokennel indul, így a tesztek nem érnek el
+  /// platform-csatornát.
+  void _startCompass() {
+    if (!MapConfig.isConfigured || !_tour.hasCoordinates) {
+      return;
+    }
+
+    try {
+      _headingSub = _headingService.headings.listen(
+        _onHeading,
+        onError: (Object error) {
+          assert(() {
+            debugPrint('[nav] iránytű hiba: $error');
+            return true;
+          }());
+        },
+      );
+    } on Exception {
+      // Iránytű nélkül a GPS haladási iránya marad a forgatás alapja.
+    }
+  }
+
+  void _onHeading(double heading) {
+    if (!mounted) {
+      return;
+    }
+
+    _compassHeading = heading;
+
+    // Apró ingadozásnál nem kell újrarajzolni a térképet.
+    if ((heading - _myHeading).abs() < 1) {
+      return;
+    }
+
+    setState(() => _myHeading = heading);
   }
 
   /// Valós idejű kapcsolat: belépünk a túra szobájába (Socket.io), lekérjük a
@@ -219,8 +267,9 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
 
     setState(() {
       _myPosition = point;
-      // A heading -1 lehet, ha a platform nem tudja (pl. álló helyzet).
-      if (position.heading >= 0) {
+      // Ha nincs iránytű, a GPS haladási iránya lesz a térkép forgatásának
+      // alapja; a heading -1 lehet, ha a platform nem tudja (pl. álló helyzet).
+      if (_compassHeading == null && position.heading >= 0) {
         _myHeading = position.heading;
       }
       _progress = _computeProgress(point);
@@ -332,7 +381,6 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
         TourMapMarker(
           point: _myPosition!,
           label: 'Saját helyzet',
-          heading: _myHeading,
           isSelf: true,
         ),
       );
@@ -373,7 +421,9 @@ class _MapConvoyScreenState extends State<MapConvoyScreen> {
       route: _route?.points ?? const <LatLng>[],
       // Élő helyzetnél a kamera a saját pozíciót követi, GPS-nagyítással.
       followTarget: _myPosition,
-      followZoom: 15,
+      followZoom: 16,
+      // A térkép a telefon irányába fordul (a nyíl mindig előre mutat rajta).
+      rotation: _myPosition == null ? null : -_myHeading,
       // A felső sáv és az alsó blokk alól szabadon maradjon a térkép.
       fitPadding: const EdgeInsets.fromLTRB(40, 230, 40, 240),
       attributionBottom: 200,

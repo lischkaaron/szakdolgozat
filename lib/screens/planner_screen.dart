@@ -320,6 +320,52 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
     }
   }
 
+  /// A térképre kattintva az a pont lesz az úti cél (fordított geokódolással
+  /// kapja meg a hely nevét) – nem kell beírni a keresőbe.
+  Future<void> _onMapTap(LatLng point) async {
+    if (!MapConfig.isConfigured) {
+      _showMessage(context, 'A térképi választáshoz Mapbox token kell.');
+      return;
+    }
+
+    if (_searching) {
+      return;
+    }
+
+    _destinationFocus.unfocus();
+    setState(() => _searching = true);
+
+    try {
+      final PlaceSuggestion? place = await _mapbox.reverseGeocode(point);
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() => _searching = false);
+
+      if (place == null) {
+        _showMessage(context, 'Ehhez a helyhez nem található név.');
+        return;
+      }
+
+      _selectDestination(
+        _Suggestion(
+          name: place.name,
+          subtitle: place.address,
+          coordinates: place.coordinates,
+        ),
+      );
+    } on ApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() => _searching = false);
+      _showMessage(context, error.message);
+    }
+  }
+
   /// A 0. lépés lezárása: az indulás és az úti cél koordinátáinak
   /// meghatározása, majd az útvonal lekérése a Mapbox Directions API-ból.
   ///
@@ -719,6 +765,7 @@ class _TourPlannerScreenState extends State<TourPlannerScreen> {
                     ],
               caption: 'Keresd meg a térképen, hová szeretnél menni',
               fitPadding: const EdgeInsets.fromLTRB(48, 130, 48, 240),
+              onTap: _onMapTap,
             ),
           ),
           Align(

@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -13,7 +11,6 @@ class TourMapMarker {
     required this.point,
     required this.label,
     this.type = MapPinType.member,
-    this.heading,
     this.isSelf = false,
   });
 
@@ -25,9 +22,6 @@ class TourMapMarker {
 
   /// `start` / `end`: címke-pill; `member`: monogramos kör.
   final MapPinType type;
-
-  /// Haladási irány fokban (0 = észak) – a saját jelölő nyilának forgatása.
-  final double? heading;
 
   /// Igaz a saját (élő GPS) pozícióra: nyílként jelenik meg a térképen.
   final bool isSelf;
@@ -53,6 +47,8 @@ class MapboxMapView extends StatefulWidget {
     this.attributionBottom = 6,
     this.followTarget,
     this.followZoom = 15,
+    this.rotation,
+    this.onTap,
   });
 
   /// A térképen megjelenő jelölők.
@@ -88,6 +84,16 @@ class MapboxMapView extends StatefulWidget {
   /// A követés nagyítása.
   final double followZoom;
 
+  /// A térkép elforgatása fokban (pl. navigációban a telefon iránya szerint).
+  ///
+  /// Ha `null`, a térkép észak felé áll; ha meg van adva, a kamera erre a
+  /// szögre fordul (a térkép a felhasználó által kézzel is forgatható).
+  final double? rotation;
+
+  /// A térképre kattintás: a kattintott pont koordinátájával hívódik
+  /// (pl. úti cél kiválasztása a tervezőben).
+  final ValueChanged<LatLng>? onTap;
+
   @override
   State<MapboxMapView> createState() => _MapboxMapViewState();
 }
@@ -99,6 +105,11 @@ class _MapboxMapViewState extends State<MapboxMapView> {
   @override
   void didUpdateWidget(covariant MapboxMapView oldWidget) {
     super.didUpdateWidget(oldWidget);
+
+    // A térkép forgatása (navigációban a telefon iránya szerint).
+    if ((widget.rotation ?? 0) != (oldWidget.rotation ?? 0)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _applyRotation());
+    }
 
     // Élő követésnél (navigáció) a kamera a saját pozíciót követi.
     if (widget.followTarget != null) {
@@ -126,6 +137,15 @@ class _MapboxMapViewState extends State<MapboxMapView> {
     if (target != null) {
       _controller.move(target, widget.followZoom);
     }
+  }
+
+  /// A térkép beforgatása a megadott irányba (fok).
+  void _applyRotation() {
+    if (!_mapReady || !mounted) {
+      return;
+    }
+
+    _controller.rotate(widget.rotation ?? 0);
   }
 
   /// Változott-e annyit a tartalom, hogy újra kelljen igazítani a kamerát.
@@ -206,12 +226,19 @@ class _MapboxMapViewState extends State<MapboxMapView> {
             options: MapOptions(
               initialCenter: initialCenter,
               initialZoom: widget.zoom,
+              initialRotation: widget.rotation ?? 0,
               backgroundColor: const Color(0xFFE8EDF1),
               interactionOptions: const InteractionOptions(
-                flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                flags: InteractiveFlag.all,
               ),
+              onTap: (TapPosition tapPosition, LatLng point) =>
+                  widget.onTap?.call(point),
               onMapReady: () {
                 _mapReady = true;
+
+                if (widget.rotation != null) {
+                  _applyRotation();
+                }
 
                 if (widget.followTarget != null) {
                   _follow();
@@ -267,9 +294,11 @@ class _MapboxMapViewState extends State<MapboxMapView> {
     if (marker.isSelf) {
       return Marker(
         point: marker.point,
-        width: 52,
-        height: 52,
-        child: _SelfMarker(heading: marker.heading ?? 0),
+        width: 56,
+        height: 56,
+        // A nyíl a képernyőn mindig felfelé (előre) mutat; a térkép forog alatta.
+        rotate: true,
+        child: const _SelfMarker(),
       );
     }
 
@@ -278,6 +307,7 @@ class _MapboxMapViewState extends State<MapboxMapView> {
         point: marker.point,
         width: 40,
         height: 40,
+        rotate: true,
         child: _MemberMarker(label: marker.label),
       );
     }
@@ -287,6 +317,7 @@ class _MapboxMapViewState extends State<MapboxMapView> {
       width: 200,
       height: 44,
       alignment: Alignment.topCenter,
+      rotate: true,
       child: _LabelMarker(label: marker.label, type: marker.type),
     );
   }
@@ -403,34 +434,32 @@ class _LabelMarker extends StatelessWidget {
 /// A saját (élő GPS) pozíció jelölője: körben nyíl, a haladási irányba forgatva
 /// (Google Maps stílusú „helyzetjelző”).
 class _SelfMarker extends StatelessWidget {
-  const _SelfMarker({required this.heading});
-
-  /// Haladási irány fokban (0 = észak).
-  final double heading;
+  const _SelfMarker();
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Transform.rotate(
-        angle: heading * math.pi / 180,
+    return Semantics(
+      label: 'Saját helyzet',
+      child: Center(
         child: Container(
-          width: 40,
-          height: 40,
+          width: 42,
+          height: 42,
           decoration: BoxDecoration(
             color: Colors.white,
             shape: BoxShape.circle,
-            border: Border.all(color: Colors.amber, width: 2),
+            border: Border.all(color: Colors.amber, width: 2.5),
             boxShadow: <BoxShadow>[
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.22),
+                color: Colors.black.withValues(alpha: 0.25),
                 blurRadius: 8,
                 offset: const Offset(0, 2),
               ),
             ],
           ),
+          // A nyíl mindig „felfelé” (előre) mutat; a térkép forog alatta.
           child: const Icon(
             Icons.navigation_rounded,
-            size: 26,
+            size: 28,
             color: Colors.amber,
           ),
         ),

@@ -72,6 +72,54 @@ class MapboxService {
         .toList();
   }
 
+  /// Fordított geokódolás: egy koordinátához tartozó hely neve.
+  ///
+  /// A tervezőben a térképre kattintva ezzel lehet úti célt választani anélkül,
+  /// hogy be kellene írni a hely nevét a keresőbe. A találat koordinátája a
+  /// kattintás pontos helye marad.
+  Future<PlaceSuggestion?> reverseGeocode(LatLng point) async {
+    if (!isConfigured) {
+      return null;
+    }
+
+    final Uri uri = Uri.https(
+      'api.mapbox.com',
+      '/geocoding/v5/mapbox.places/${point.longitude},${point.latitude}.json',
+      <String, String>{
+        'access_token': _accessToken,
+        'language': _language,
+        'limit': '1',
+        'types': 'place,locality,address,poi,region',
+      },
+    );
+
+    final Map<String, dynamic> data = await _getJson(
+      uri,
+      'A helymeghatározás nem érhető el',
+    );
+    final List<dynamic> features =
+        data['features'] as List<dynamic>? ?? const <dynamic>[];
+
+    if (features.isEmpty) {
+      return null;
+    }
+
+    final PlaceSuggestion? place = _placeFromFeature(
+      features.first as Map<String, dynamic>,
+    );
+
+    if (place == null) {
+      return null;
+    }
+
+    // A kattintás helyét használjuk célpontnak (a találat közepe eltérhet).
+    return PlaceSuggestion(
+      name: place.name,
+      address: place.address,
+      coordinates: point,
+    );
+  }
+
   /// Útvonaltervezés [from] és [to] között (vezetési profil).
   Future<MapRoute> directions(LatLng from, LatLng to) async {
     if (!isConfigured) {

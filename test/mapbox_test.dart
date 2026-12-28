@@ -180,6 +180,48 @@ void main() {
         ),
       );
     });
+    test(
+      'a fordított geokódolás a kattintott pont nevét adja vissza',
+      () async {
+        late Uri requested;
+        final client = MockClient((http.Request request) async {
+          requested = request.url;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'features': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'text': 'Békéscsaba',
+                  'place_name': 'Békéscsaba, Békés vármegye, Magyarország',
+                  'center': <double>[21.09, 46.68],
+                },
+              ],
+            }),
+            200,
+            headers: <String, String>{
+              'content-type': 'application/json; charset=utf-8',
+            },
+          );
+        });
+
+        final service = MapboxService(
+          httpClient: client,
+          accessToken: 'pk.test',
+        );
+        final place = await service.reverseGeocode(const LatLng(46.68, 21.09));
+
+        expect(requested.path, contains('/geocoding/v5/mapbox.places/21.09'));
+        expect(requested.path, contains('46.68.json'));
+        expect(requested.queryParameters['limit'], '1');
+
+        expect(place, isNotNull);
+        expect(place!.name, 'Békéscsaba');
+        expect(place.address, 'Békéscsaba, Békés vármegye, Magyarország');
+        // A kattintás pontos helye marad az úti cél.
+        expect(place.coordinates.latitude, 46.68);
+        expect(place.coordinates.longitude, 21.09);
+      },
+    );
+
     test('a Directions válaszból a manőver-lépések is bekerülnek', () async {
       late Uri requested;
       final client = MockClient((http.Request request) async {
